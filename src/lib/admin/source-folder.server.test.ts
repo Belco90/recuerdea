@@ -6,8 +6,8 @@ import {
 	FolderNotPermittedError,
 	SourceFolderIdMissingError,
 	assertSourceFolderId,
-	fetchAdminSourceDayMedia,
 	fetchAdminSourceFolder,
+	fetchAdminSourceWeekMedia,
 } from './source-folder.server'
 
 const ROOT_ID = 1000
@@ -307,11 +307,15 @@ describe('fetchAdminSourceFolder', () => {
 	})
 })
 
-describe('fetchAdminSourceDayMedia', () => {
-	// Midday May 15 — today in Spain is { month: 5, day: 15 }.
+describe('fetchAdminSourceWeekMedia', () => {
+	// Midday Fri 2026-05-15 → Spain week is Mon 2026-05-11 … Sun 2026-05-17,
+	// with Friday (index 4) as today.
 	const NOW = new Date('2026-05-15T12:00:00.000Z')
 
-	function dayClient(root: FolderMetadata, calls: Array<{ method: string; params: unknown }> = []) {
+	function weekClient(
+		root: FolderMetadata,
+		calls: Array<{ method: string; params: unknown }> = [],
+	) {
 		return makeClient(async (method, params) => {
 			calls.push({ method, params })
 			if (method === 'listfolder') return { metadata: root }
@@ -319,38 +323,51 @@ describe('fetchAdminSourceDayMedia', () => {
 		})
 	}
 
-	it('flattens media matching the day across nested folders, ignoring the year', async () => {
+	it('buckets media into the matching week day, flattened across nesting, ignoring the year', async () => {
 		const root = makeFolder(ROOT_ID, {
 			parentfolderid: 0,
 			contents: [
-				makeFile(100, { created: 'Thu, 15 May 2025 09:00:00 +0000' }),
+				makeFile(100, { created: 'Thu, 15 May 2025 09:00:00 +0000' }), // 5/15 → idx 4
 				makeFolder(11, {
 					name: 'Sub',
 					contents: [
-						makeFile(200, { created: 'Wed, 15 May 2024 09:00:00 +0000' }),
+						makeFile(200, { created: 'Wed, 15 May 2024 09:00:00 +0000' }), // 5/15 → idx 4 (older)
 						makeFolder(12, {
 							name: 'Deep',
-							contents: [makeFile(300, { created: 'Tue, 15 May 2018 09:00:00 +0000' })],
+							contents: [makeFile(300, { created: 'Sun, 11 May 2019 09:00:00 +0000' })], // 5/11 → idx 0
 						}),
-						makeFile(400, { created: 'Fri, 16 May 2025 09:00:00 +0000' }), // wrong day
+						makeFile(400, { created: 'Sat, 17 May 2020 09:00:00 +0000' }), // 5/17 → idx 6
+						makeFile(500, { created: 'Tue, 20 May 2025 09:00:00 +0000' }), // 5/20 → outside week
 					],
 				}),
 			],
 		})
 
-		const result = await fetchAdminSourceDayMedia(dayClient(root), { which: 'today', now: NOW })
+		const result = await fetchAdminSourceWeekMedia(weekClient(root), { now: NOW })
 
-		expect(result.which).toBe('today')
-		expect(result.target).toEqual({ month: 5, day: 15 })
-		// Newest year first: 2025, 2024, 2018. File 400 (May 16) excluded.
-		expect(result.files.map((f) => f.fileid)).toEqual([100, 200, 300])
+		expect(result.todayIndex).toBe(4)
+		expect(result.days.map((d) => ({ month: d.month, day: d.day }))).toEqual([
+			{ month: 5, day: 11 },
+			{ month: 5, day: 12 },
+			{ month: 5, day: 13 },
+			{ month: 5, day: 14 },
+			{ month: 5, day: 15 },
+			{ month: 5, day: 16 },
+			{ month: 5, day: 17 },
+		])
+		expect(result.days[0]!.files.map((f) => f.fileid)).toEqual([300]) // May 11
+		expect(result.days[4]!.files.map((f) => f.fileid)).toEqual([100, 200]) // May 15, newest first
+		expect(result.days[6]!.files.map((f) => f.fileid)).toEqual([400]) // May 17
+		expect(result.days[1]!.files).toEqual([]) // May 12 empty
+		// File 500 (May 20) is outside the week entirely.
+		expect(result.days.flatMap((d) => d.files).map((f) => f.fileid)).not.toContain(500)
 	})
 
-	it('requests the source root recursively', async () => {
+	it('requests the source root recursively, once', async () => {
 		const calls: Array<{ method: string; params: unknown }> = []
 		const root = makeFolder(ROOT_ID, { parentfolderid: 0, contents: [] })
 
-		await fetchAdminSourceDayMedia(dayClient(root, calls), { which: 'today', now: NOW })
+		await fetchAdminSourceWeekMedia(weekClient(root, calls), { now: NOW })
 
 		expect(calls).toEqual([
 			{ method: 'listfolder', params: { folderid: ROOT_ID, recursive: 1, noshares: 1 } },
@@ -371,33 +388,17 @@ describe('fetchAdminSourceDayMedia', () => {
 			],
 		})
 
-		const result = await fetchAdminSourceDayMedia(dayClient(root), { which: 'today', now: NOW })
+		const result = await fetchAdminSourceWeekMedia(weekClient(root), { now: NOW })
 
-		expect(result.files.map((f) => f.fileid)).toEqual([400])
-	})
-
-	it('resolves the tomorrow target', async () => {
-		const root = makeFolder(ROOT_ID, {
-			parentfolderid: 0,
-			contents: [
-				makeFile(100, { created: 'Fri, 16 May 2025 09:00:00 +0000' }),
-				makeFile(200, { created: 'Thu, 15 May 2025 09:00:00 +0000' }),
-			],
-		})
-
-		const result = await fetchAdminSourceDayMedia(dayClient(root), { which: 'tomorrow', now: NOW })
-
-		expect(result.which).toBe('tomorrow')
-		expect(result.target).toEqual({ month: 5, day: 16 })
-		expect(result.files.map((f) => f.fileid)).toEqual([100])
+		expect(result.days.flatMap((d) => d.files).map((f) => f.fileid)).toEqual([400])
 	})
 
 	it('throws SourceFolderIdMissingError when env var is unset', async () => {
 		vi.stubEnv('PCLOUD_SOURCE_FOLDER_ID', '')
 		const root = makeFolder(ROOT_ID, { parentfolderid: 0, contents: [] })
 
-		await expect(
-			fetchAdminSourceDayMedia(dayClient(root), { which: 'today', now: NOW }),
-		).rejects.toThrow(SourceFolderIdMissingError)
+		await expect(fetchAdminSourceWeekMedia(weekClient(root), { now: NOW })).rejects.toThrow(
+			SourceFolderIdMissingError,
+		)
 	})
 })

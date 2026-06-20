@@ -1,46 +1,75 @@
-# Admin "Añadir más": three tabs (Hoy / Mañana / Navegar)
+# Week view across the app: home page + admin add-memories
 
-> Flatten the admin add-content page: today/tomorrow tabs surface every matching
-> item across the whole pCloud source tree (Spain TZ), no folder drilling.
-> See `tasks/plan.md` for rationale, decisions, and risks.
+> Whole-current-week (Mon–Sun, Spain) model with a shared L M X J V S D day selector (today
+> default). Phase 1 = home feed; Phase 2 = admin "Esta semana" tab (replaces Hoy/Mañana), reusing
+> Phase 1's `getSpainWeek` + `<WeekSelector/>`. See `tasks/plan.md` for rationale and decisions.
 
-## Slice 1 — Spain date helpers (pure, unit-tested first)
+## PHASE 1 — Home page
 
-- [x] `getTomorrowInSpain(now?)` in `src/lib/utils/spain-today.ts` (calendar arithmetic)
-- [x] `spainMonthDay(iso)` in `src/lib/utils/spain-today.ts`
-- [x] Unit tests: rollover (month/year), UTC↔Madrid boundary, null/invalid
-- [x] Verify: `npm run test:unit`, `npm run type-check`
+### Slice 1 — `getSpainWeek()` date helper (pure)
 
-## Slice 2 — Server: recursive day-media fetch
+- [x] Add `SpainWeekDay`, `SpainWeek`, `getSpainWeek(now?)` to `spain-today.ts` (Mon→Sun + `todayIndex`, UTC-noon arithmetic)
+- [x] Unit tests: mid-week, Sunday, Monday, month boundary, year boundary, late-UTC→Madrid
+- [x] Verify: `pnpm test:unit`, `pnpm type-check`
+- [x] **Checkpoint A**
 
-- [x] `collectMediaRecursive` + `fetchAdminSourceDayMedia` + `SourceDayMedia` in `source-folder.server.ts`
-- [x] `getAdminSourceDayMedia` server fn + `AdminSourceDayResult` in `source-folder.ts`
-- [x] Server tests: flatten across nesting, day-match, skip non-media/null, newest-first, `recursive:1`
-- [x] Verify: `npm run test:unit`, `npm run type-check`
+### Slice 2 — Server: whole-week memory fetch (bucketed)
 
-## Slice 3 — Extract shared grid components
+> Additive to stay green: `fetchTodayMemories`/`getTodayMemories`/`matchAndBuild` + their tests
+> stay until the Slice 4 route cutover removes them.
 
-- [x] Create `src/components/AdminMediaGrid.tsx` (FileGrid/EmptyMedia/StickyFooter, item-based onToggle, `emptyMessage`)
-- [x] Update `AdminFolderNavigator.tsx` to consume it; drop footer + save/cancel/saving props
-- [x] New `AdminMediaGrid.browser.test.tsx`; update navigator test (toggle → item)
-- [x] Verify: `npm run test:browser`, `npm run type-check`; regenerate screenshots
+- [x] `WeekMemoriesDay`/`WeekMemories` + `fetchWeekMemories(week)` in `pcloud.server.ts` (lookup once, bucket by UTC month/day, per-day newest-first)
+- [x] Add input-less `getWeekMemories` in `pcloud.ts` (old `getTodayMemories` removed in Slice 4)
+- [x] Add `fetchWeekMemories` suite to `pcloud.server.test.ts`: bucketing, multi-year same day, no-match dropped, missing-collection → 7 empty, `todayIndex` passthrough
+- [x] Verify: `pnpm test:unit`, `pnpm type-check`, `pnpm build`
+- [x] **Checkpoint B**
 
-## Slice 4 — Date filter: drop preset buttons
+### Slice 3 — `<WeekSelector/>` (presentational, shared)
 
-- [x] Remove Hoy/Mañana buttons from `AdminMediaDateFilter.tsx`; keep calendar
-- [x] Update `AdminMediaDateFilter.browser.test.tsx`
-- [x] Verify: `npm run test:browser`
+- [x] Add `src/lib/utils/spanish-weekdays.ts` (initials + full names)
+- [x] Create `WeekSelector.tsx`: 7 circle buttons, selected `aria-pressed`, today marker + `aria-current`, Spanish `aria-label`, visible focus
+- [x] Create `WeekSelector.browser.test.tsx`: letters/order, selected state, click→onSelect, accessible names, today marker
+- [x] Verify: `pnpm test:browser`, `pnpm type-check` (repo browser tests use no screenshot baselines)
+- [x] **Checkpoint C**
 
-## Slice 5 — Route: tabs, branched loader, shared footer
+### Slice 4 — Wire home route
 
-- [x] `tab` search param + validation; `loaderDeps` default `hoy`; branched loader (day vs navigate)
-- [x] Controlled `Tabs.Root` (Hoy/Mañana/Navegar); active-tab body keyed off `mode`
-- [x] Page-level shared `StickyFooter` + item-based `handleToggle`
-- [x] (optional) tab strip in `AddSkeleton`
-- [x] Verify: `npm run type-check`, `npm run test`, `npm run build`
+> `selectedIndex`/lightbox state + the feed body live in a new presentational
+> `HomeWeekView` (browser-testable without the router); `index.tsx` is a thin shell.
+> Cutover here removed `getTodayMemories`/`fetchTodayMemories`/`matchAndBuild` + their tests.
+
+- [x] `HomeWeekView.tsx` holds `selectedIndex` (init `todayIndex`); `WeekSelector` above `Hero`; feeds Hero/EmptyState/Timeline from selected day; closes lightbox on day change. `index.tsx` loader → `getWeekMemories()`
+- [x] Remove override machinery (`?date=`, `validateSearch` date, `loaderDeps`, `isoToOverride`, `parseSearchDate`, `todayParts`, `isAdmin`)
+- [x] Delete `AdminDateOverride.tsx` + `.browser.test.tsx` (no screenshot baselines exist)
+- [x] Update `SPEC.md` (home week section — §27)
+- [x] `HomeWeekView.browser.test.tsx`: today selected on mount; switching swaps memories ↔ empty state (extended test stub to chain `.inputValidator`)
+- [x] Verify: `pnpm type-check`, `pnpm test`, `pnpm build`, `pnpm lint`
+- [x] **Checkpoint D**
+
+## PHASE 2 — Admin add-memories ("Esta semana") · reuses Slices 1 & 3
+
+### Slice 5 — Server: whole-week source media fetch (admin)
+
+> Additive to stay green: `fetchAdminSourceDayMedia`/`getAdminSourceDayMedia` + their suite stay
+> until the Slice 6 route cutover removes them.
+
+- [x] `SourceWeekMedia` + `fetchAdminSourceWeekMedia(client, {now?})` in `source-folder.server.ts` (reuse `getSpainWeek`/`collectMediaRecursive`/`spainMonthDay`; bucket by Madrid day, per-day newest-first)
+- [x] `AdminSourceWeekResult` + input-less `getAdminSourceWeekMedia` in `source-folder.ts`; re-export `SourceWeekMedia`
+- [x] Add `fetchAdminSourceWeekMedia` suite: bucket by Madrid day, flatten nesting, skip non-media/null, newest-first, `recursive:1`, `days` Mon→Sun, `todayIndex`
+- [x] Verify: `pnpm test:unit`, `pnpm type-check`, `pnpm build`, `pnpm lint`
+- [x] **Checkpoint E**
+
+### Slice 6 — Route: "Esta semana" tab + selector (admin)
+
+- [x] `add.tsx`: `TabKey = 'semana'|'navegar'`, default `semana`, `validateSearch` updated; loader week branch; `WeekTab` → extracted `AdminWeekPicker` (holds `selectedIndex` init `todayIndex`) → `WeekSelector` + selected-day `FileGrid`/`EmptyMedia`; removed `DayTab`/Hoy/Mañana
+- [x] Keep page-level picks + single `StickyFooter` (accumulate across days + Navegar); Navegar unchanged
+- [x] `AddSkeleton`: three-tab strip → two + seven-circle selector row
+- [x] Cutover: removed `fetchAdminSourceDayMedia`/`getAdminSourceDayMedia`/`SourceDayMedia`/`DayInput` + their suite (no other callers); new `AdminWeekPicker.browser.test.tsx` covers switching + empty message
+- [x] Update `SPEC.md` (admin add section — §27 admin subsection)
+- [x] Verify: `pnpm type-check`, `pnpm test`, `pnpm build`
+- [x] **Checkpoint F**
 
 ## Final gate
 
-- [x] `npm run lint`, `npm run format:check`
-- [ ] Manual walkthrough (admin login, PCLOUD_SOURCE_FOLDER_ID set): default Hoy, Mañana, Navegar,
-      cross-tab selection + Guardar, missing-config banner — **pending: needs running dev server**
+- [x] `pnpm lint`, `pnpm format:check`
+- [ ] Manual (`pnpm dev`, logged in) — **pending: needs running dev server**: Home: today highlighted; tap each weekday → instant update, no spinner/network; real Mon–Sun; refresh resets; no admin picker. Admin add: opens on Esta semana (today default); switch days; pick across days + Navegar → footer accumulates → Guardar commits; missing-config banner

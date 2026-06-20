@@ -1,27 +1,19 @@
 import { createServerFn } from '@tanstack/react-start'
 
-import type { AdminFolderListing, SourceDayMedia, SourceFileItem } from './source-folder.server'
+import type { AdminFolderListing, SourceFileItem, SourceWeekMedia } from './source-folder.server'
 
-export type { AdminFolderListing, SourceDayMedia, SourceFileItem }
+export type { AdminFolderListing, SourceFileItem, SourceWeekMedia }
 
 export type AdminSourceFolderResult =
 	| { status: 'ok'; listing: AdminFolderListing }
 	| { status: 'source-folder-id-missing' }
 	| { status: 'folder-not-permitted' }
 
-export type AdminSourceDayResult =
-	| { status: 'ok'; day: SourceDayMedia }
+export type AdminSourceWeekResult =
+	| { status: 'ok'; week: SourceWeekMedia }
 	| { status: 'source-folder-id-missing' }
 
 type FolderidInput = { folderid?: number }
-
-type DayInput = { which: 'today' | 'tomorrow' }
-
-function parseDayInput(input: unknown): DayInput {
-	if (!input || typeof input !== 'object') return { which: 'today' }
-	const raw = (input as Record<string, unknown>).which
-	return { which: raw === 'tomorrow' ? 'tomorrow' : 'today' }
-}
 
 function parseFolderidInput(input: unknown): FolderidInput {
 	if (!input || typeof input !== 'object') return {}
@@ -63,18 +55,18 @@ export const getAdminSourceFolder = createServerFn({ method: 'GET' })
 		}
 	})
 
-export const getAdminSourceDayMedia = createServerFn({ method: 'GET' })
-	.inputValidator((input: unknown): DayInput => parseDayInput(input))
-	.handler(async ({ data }): Promise<AdminSourceDayResult> => {
+export const getAdminSourceWeekMedia = createServerFn({ method: 'GET' }).handler(
+	async (): Promise<AdminSourceWeekResult> => {
 		await gateAdmin()
-		const { SourceFolderIdMissingError, fetchAdminSourceDayMedia } =
+		const { SourceFolderIdMissingError, fetchAdminSourceWeekMedia } =
 			await import('./source-folder.server')
 		try {
 			const client = await makeClient()
-			const day = await fetchAdminSourceDayMedia(client, { which: data.which })
-			return { status: 'ok', day }
+			const week = await fetchAdminSourceWeekMedia(client)
+			return { status: 'ok', week }
 		} catch (e) {
 			if (e instanceof SourceFolderIdMissingError) return { status: 'source-folder-id-missing' }
 			throw e
 		}
-	})
+	},
+)

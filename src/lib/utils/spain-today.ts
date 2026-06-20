@@ -55,6 +55,37 @@ export function getTomorrowInSpain(now: Date = new Date()): MonthDay {
 	return { month: next.getUTCMonth() + 1, day: next.getUTCDate() }
 }
 
+export type SpainWeekDay = { year: number; month: number; day: number }
+export type SpainWeek = { days: readonly SpainWeekDay[]; todayIndex: number }
+
+/**
+ * The Monday→Sunday week (in Europe/Madrid) containing `now`.
+ *
+ * `days` is length 7, ordered Monday-first; `todayIndex` is the 0–6 position of
+ * `now`'s Madrid day (the selection default). Each day carries its own
+ * `{year, month, day}`, so weeks straddling a month or year boundary keep the
+ * right year per day. Same calendar (date-component) arithmetic as
+ * `getTomorrowInSpain` — read Madrid's Y-M-D, then walk dates at UTC noon so DST
+ * never shifts the calendar day.
+ */
+export function getSpainWeek(now: Date = new Date()): SpainWeek {
+	const parts = spainFullDateFormatter.formatToParts(now)
+	const year = partsToNumber(parts, 'year')
+	const month = partsToNumber(parts, 'month')
+	const day = partsToNumber(parts, 'day')
+	if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) {
+		throw new Error(`failed to resolve week in timezone ${SPAIN_TIME_ZONE}`)
+	}
+	// UTC noon of today's Madrid date; getUTCDay() (0=Sun…6=Sat) → Monday-first index.
+	const mondayIndex = (new Date(Date.UTC(year, month - 1, day, 12)).getUTCDay() + 6) % 7
+	const days: SpainWeekDay[] = []
+	for (let i = 0; i < 7; i++) {
+		const d = new Date(Date.UTC(year, month - 1, day + (i - mondayIndex), 12))
+		days.push({ year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() })
+	}
+	return { days, todayIndex: mondayIndex }
+}
+
 /**
  * ISO instant → `{month, day}` in Europe/Madrid, or null for null/invalid
  * input. Used to match a file's `created` against a Spain day target.

@@ -1,7 +1,6 @@
-import type { MonthDay } from '#/lib/utils/spain-today'
 import type { Client, FileMetadata, FolderMetadata } from 'pcloud-kit'
 
-import { getTodayInSpain, getTomorrowInSpain, spainMonthDay } from '#/lib/utils/spain-today'
+import { getSpainWeek, spainMonthDay } from '#/lib/utils/spain-today'
 
 export type SourceFileItem = {
 	fileid: number
@@ -157,12 +156,6 @@ export async function fetchAdminSourceFolder(
 	}
 }
 
-export type SourceDayMedia = {
-	which: 'today' | 'tomorrow'
-	target: MonthDay
-	files: ReadonlyArray<SourceFileItem>
-}
-
 // Depth-first walk of a recursive `listfolder` subtree, collecting every media
 // file regardless of nesting depth.
 function collectMediaRecursive(node: FolderMetadata, out: FileMetadata[]): void {
@@ -172,19 +165,28 @@ function collectMediaRecursive(node: FolderMetadata, out: FileMetadata[]): void 
 	}
 }
 
-// Flatten the whole source tree and keep only media captured on the same
-// month+day as today/tomorrow. A single `recursive: 1` listfolder returns the
-// entire subtree (folders carry their own `contents`).
-//
-// NOTE: day-matching is done in Europe/Madrid — "Hoy"/"Mañana" mean Spain's
-// today/tomorrow, matching the home memory matcher — unlike the browser-local
-// calendar filter in the "Navegar" tab (`filterFilesByDay`).
-export async function fetchAdminSourceDayMedia(
+export type SourceWeekDay = {
+	year: number
+	month: number
+	day: number
+	files: ReadonlyArray<SourceFileItem>
+}
+
+export type SourceWeekMedia = {
+	days: ReadonlyArray<SourceWeekDay>
+	todayIndex: number
+}
+
+// Flatten the whole source tree and bucket media by which day of the current
+// Spain week (Mon–Sun) its capture month+day falls on. Day-matching is in
+// Europe/Madrid (via `spainMonthDay`) — the same rule the retired Hoy/Mañana
+// fetch used — unlike the browser-local "Navegar" calendar filter.
+export async function fetchAdminSourceWeekMedia(
 	client: Client,
-	opts: { which: 'today' | 'tomorrow'; now?: Date },
-): Promise<SourceDayMedia> {
+	opts: { now?: Date } = {},
+): Promise<SourceWeekMedia> {
 	const sourceRoot = assertSourceFolderId()
-	const target = opts.which === 'today' ? getTodayInSpain(opts.now) : getTomorrowInSpain(opts.now)
+	const week = getSpainWeek(opts.now)
 
 	const res = await client.call<ListfolderResponse>('listfolder', {
 		folderid: sourceRoot,
@@ -195,12 +197,23 @@ export async function fetchAdminSourceDayMedia(
 	const media: FileMetadata[] = []
 	collectMediaRecursive(res.metadata, media)
 
-	const matched = media.filter((f) => {
-		const md = spainMonthDay(toIso(f.created))
-		return md !== null && md.month === target.month && md.day === target.day
-	})
-	// Newest first, mirroring the home loader's "newest year first".
-	matched.sort((a, b) => (Date.parse(b.created) || 0) - (Date.parse(a.created) || 0))
+	const indexByMonthDay = new Map<string, number>()
+	week.days.forEach((d, i) => indexByMonthDay.set(`${d.month}-${d.day}`, i))
 
-	return { which: opts.which, target, files: buildFiles(matched) }
+	const buckets: FileMetadata[][] = week.days.map(() => [])
+	for (const file of media) {
+		const md = spainMonthDay(toIso(file.created))
+		if (!md) continue
+		const idx = indexByMonthDay.get(`${md.month}-${md.day}`)
+		if (idx !== undefined) buckets[idx]!.push(file)
+	}
+
+	const days = week.days.map((d, i): SourceWeekDay => {
+		const bucket = buckets[i] ?? []
+		// Newest first, mirroring the home loader's "newest year first".
+		bucket.sort((a, b) => (Date.parse(b.created) || 0) - (Date.parse(a.created) || 0))
+		return { year: d.year, month: d.month, day: d.day, files: buildFiles(bucket) }
+	})
+
+	return { days, todayIndex: week.todayIndex }
 }

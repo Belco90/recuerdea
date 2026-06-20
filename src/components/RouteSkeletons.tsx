@@ -57,9 +57,13 @@ export function AddSkeleton() {
 			<Skeleton h="18px" w="90px" />
 			<Skeleton h="26px" w="140px" />
 			<HStack gap={2}>
-				<Skeleton h="32px" w="70px" borderRadius="md" />
-				<Skeleton h="32px" w="80px" borderRadius="md" />
+				<Skeleton h="32px" w="110px" borderRadius="md" />
 				<Skeleton h="32px" w="90px" borderRadius="md" />
+			</HStack>
+			<HStack gap={2} justify="center">
+				{Array.from({ length: 7 }, (_, i) => (
+					<Skeleton key={i} h="44px" w="44px" borderRadius="full" />
+				))}
 			</HStack>
 			<MediaGridSkeleton count={8} />
 		</Stack>

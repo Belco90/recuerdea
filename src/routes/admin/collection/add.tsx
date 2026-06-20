@@ -1,16 +1,17 @@
 import type {
-	AdminSourceDayResult,
 	AdminSourceFolderResult,
+	AdminSourceWeekResult,
 	SourceFileItem,
 } from '#/lib/admin/source-folder'
 
 import { AdminFolderNavigator } from '#/components/AdminFolderNavigator'
 import { AdminMediaDateFilter } from '#/components/AdminMediaDateFilter'
-import { EmptyMedia, FileGrid, StickyFooter } from '#/components/AdminMediaGrid'
+import { StickyFooter } from '#/components/AdminMediaGrid'
+import { AdminWeekPicker } from '#/components/AdminWeekPicker'
 import { AddSkeleton } from '#/components/RouteSkeletons'
 import { addToCollection } from '#/lib/admin/collection'
 import { filterFilesByDay } from '#/lib/admin/date-filter'
-import { getAdminSourceDayMedia, getAdminSourceFolder } from '#/lib/admin/source-folder'
+import { getAdminSourceFolder, getAdminSourceWeekMedia } from '#/lib/admin/source-folder'
 import { Alert, Heading, Stack, Tabs, chakra } from '@chakra-ui/react'
 import {
 	Link as RouterLink,
@@ -23,11 +24,11 @@ import { useState } from 'react'
 
 const Link = chakra(RouterLink)
 
-// `hoy`/`manana` flatten the whole source tree by today's/tomorrow's day;
-// `navegar` is the folder browser. ASCII keys keep the URL search param clean.
-type TabKey = 'hoy' | 'manana' | 'navegar'
-const TAB_KEYS: ReadonlySet<string> = new Set<TabKey>(['hoy', 'manana', 'navegar'])
-const DEFAULT_TAB: TabKey = 'hoy'
+// `semana` shows the whole current week (Mon–Sun, Spain) over the flattened
+// source tree with a day selector; `navegar` is the folder browser.
+type TabKey = 'semana' | 'navegar'
+const TAB_KEYS: ReadonlySet<string> = new Set<TabKey>(['semana', 'navegar'])
+const DEFAULT_TAB: TabKey = 'semana'
 
 type AddSearch = { folderid?: number; date?: string; tab?: TabKey }
 
@@ -52,9 +53,8 @@ export const Route = createFileRoute('/admin/collection/add')({
 	// browser, so changing it must re-filter in place without re-fetching.
 	loaderDeps: ({ search }) => ({ folderid: search.folderid, tab: search.tab ?? DEFAULT_TAB }),
 	loader: async ({ deps }) => {
-		if (deps.tab === 'hoy' || deps.tab === 'manana') {
-			const which = deps.tab === 'hoy' ? 'today' : 'tomorrow'
-			return { mode: 'day' as const, day: await getAdminSourceDayMedia({ data: { which } }) }
+		if (deps.tab === 'semana') {
+			return { mode: 'week' as const, week: await getAdminSourceWeekMedia() }
 		}
 		return {
 			mode: 'navigate' as const,
@@ -89,7 +89,7 @@ function AdminCollectionAddPage() {
 		router.navigate({ to: '/admin/collection/add', search: (prev) => ({ ...prev, date: next }) })
 	}
 
-	// Toggle by item: picks accumulate across all three tabs (different datasets),
+	// Toggle by item: picks accumulate across both tabs (different datasets),
 	// so we store the item rather than look it up in a single listing.
 	function handleToggle(item: SourceFileItem) {
 		setPicked((prev) => {
@@ -117,9 +117,9 @@ function AdminCollectionAddPage() {
 		router.navigate({ to: '/admin/collection' })
 	}
 
-	const dayBody =
-		data.mode === 'day' ? (
-			<DayTab day={data.day} picked={pickedIds} blocked={blocked} onToggle={handleToggle} />
+	const weekBody =
+		data.mode === 'week' ? (
+			<WeekTab week={data.week} picked={pickedIds} blocked={blocked} onToggle={handleToggle} />
 		) : null
 
 	const navigateBody =
@@ -157,15 +157,13 @@ function AdminCollectionAddPage() {
 
 			<Tabs.Root value={tab} onValueChange={(e) => handleTabChange(e.value as TabKey)}>
 				<Tabs.List>
-					<Tabs.Trigger value="hoy">Hoy</Tabs.Trigger>
-					<Tabs.Trigger value="manana">Mañana</Tabs.Trigger>
+					<Tabs.Trigger value="semana">Esta semana</Tabs.Trigger>
 					<Tabs.Trigger value="navegar">Navegar</Tabs.Trigger>
 				</Tabs.List>
 
 				{/* Only the active tab's data is loaded, so each panel renders its
 				    body only when it is the current tab. */}
-				<Tabs.Content value="hoy">{tab === 'hoy' ? dayBody : null}</Tabs.Content>
-				<Tabs.Content value="manana">{tab === 'manana' ? dayBody : null}</Tabs.Content>
+				<Tabs.Content value="semana">{tab === 'semana' ? weekBody : null}</Tabs.Content>
 				<Tabs.Content value="navegar">{tab === 'navegar' ? navigateBody : null}</Tabs.Content>
 			</Tabs.Root>
 
@@ -181,26 +179,19 @@ function AdminCollectionAddPage() {
 	)
 }
 
-function DayTab({
-	day,
+function WeekTab({
+	week,
 	picked,
 	blocked,
 	onToggle,
 }: {
-	day: AdminSourceDayResult
+	week: AdminSourceWeekResult
 	picked: ReadonlySet<number>
 	blocked: ReadonlySet<number>
 	onToggle: (item: SourceFileItem) => void
 }) {
-	if (day.status === 'source-folder-id-missing') return <SourceFolderMissingBanner />
-	const which = day.day.which
-	return day.day.files.length > 0 ? (
-		<FileGrid files={day.day.files} picked={picked} blocked={blocked} onToggle={onToggle} />
-	) : (
-		<EmptyMedia
-			emptyMessage={`No hay fotos ni vídeos de ${which === 'today' ? 'hoy' : 'mañana'} en todo el archivo.`}
-		/>
-	)
+	if (week.status === 'source-folder-id-missing') return <SourceFolderMissingBanner />
+	return <AdminWeekPicker week={week.week} picked={picked} blocked={blocked} onToggle={onToggle} />
 }
 
 function NavigateTab({
