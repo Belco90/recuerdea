@@ -1,7 +1,12 @@
 import type { MonthDay } from '#/lib/utils/spain-today'
 import type { Client, FileMetadata, FolderMetadata } from 'pcloud-kit'
 
-import { getTodayInSpain, getTomorrowInSpain, spainMonthDay } from '#/lib/utils/spain-today'
+import {
+	getSpainWeek,
+	getTodayInSpain,
+	getTomorrowInSpain,
+	spainMonthDay,
+} from '#/lib/utils/spain-today'
 
 export type SourceFileItem = {
 	fileid: number
@@ -203,4 +208,57 @@ export async function fetchAdminSourceDayMedia(
 	matched.sort((a, b) => (Date.parse(b.created) || 0) - (Date.parse(a.created) || 0))
 
 	return { which: opts.which, target, files: buildFiles(matched) }
+}
+
+export type SourceWeekDay = {
+	year: number
+	month: number
+	day: number
+	files: ReadonlyArray<SourceFileItem>
+}
+
+export type SourceWeekMedia = {
+	days: ReadonlyArray<SourceWeekDay>
+	todayIndex: number
+}
+
+// Flatten the whole source tree and bucket media by which day of the current
+// Spain week (Mon–Sun) its capture month+day falls on. Day-matching is in
+// Europe/Madrid (via `spainMonthDay`) — the same rule the retired Hoy/Mañana
+// fetch used — unlike the browser-local "Navegar" calendar filter.
+export async function fetchAdminSourceWeekMedia(
+	client: Client,
+	opts: { now?: Date } = {},
+): Promise<SourceWeekMedia> {
+	const sourceRoot = assertSourceFolderId()
+	const week = getSpainWeek(opts.now)
+
+	const res = await client.call<ListfolderResponse>('listfolder', {
+		folderid: sourceRoot,
+		recursive: 1,
+		noshares: 1,
+	})
+
+	const media: FileMetadata[] = []
+	collectMediaRecursive(res.metadata, media)
+
+	const indexByMonthDay = new Map<string, number>()
+	week.days.forEach((d, i) => indexByMonthDay.set(`${d.month}-${d.day}`, i))
+
+	const buckets: FileMetadata[][] = week.days.map(() => [])
+	for (const file of media) {
+		const md = spainMonthDay(toIso(file.created))
+		if (!md) continue
+		const idx = indexByMonthDay.get(`${md.month}-${md.day}`)
+		if (idx !== undefined) buckets[idx]!.push(file)
+	}
+
+	const days = week.days.map((d, i): SourceWeekDay => {
+		const bucket = buckets[i] ?? []
+		// Newest first, mirroring the home loader's "newest year first".
+		bucket.sort((a, b) => (Date.parse(b.created) || 0) - (Date.parse(a.created) || 0))
+		return { year: d.year, month: d.month, day: d.day, files: buildFiles(bucket) }
+	})
+
+	return { days, todayIndex: week.todayIndex }
 }

@@ -1,8 +1,13 @@
 import { createServerFn } from '@tanstack/react-start'
 
-import type { AdminFolderListing, SourceDayMedia, SourceFileItem } from './source-folder.server'
+import type {
+	AdminFolderListing,
+	SourceDayMedia,
+	SourceFileItem,
+	SourceWeekMedia,
+} from './source-folder.server'
 
-export type { AdminFolderListing, SourceDayMedia, SourceFileItem }
+export type { AdminFolderListing, SourceDayMedia, SourceFileItem, SourceWeekMedia }
 
 export type AdminSourceFolderResult =
 	| { status: 'ok'; listing: AdminFolderListing }
@@ -11,6 +16,10 @@ export type AdminSourceFolderResult =
 
 export type AdminSourceDayResult =
 	| { status: 'ok'; day: SourceDayMedia }
+	| { status: 'source-folder-id-missing' }
+
+export type AdminSourceWeekResult =
+	| { status: 'ok'; week: SourceWeekMedia }
 	| { status: 'source-folder-id-missing' }
 
 type FolderidInput = { folderid?: number }
@@ -78,3 +87,19 @@ export const getAdminSourceDayMedia = createServerFn({ method: 'GET' })
 			throw e
 		}
 	})
+
+export const getAdminSourceWeekMedia = createServerFn({ method: 'GET' }).handler(
+	async (): Promise<AdminSourceWeekResult> => {
+		await gateAdmin()
+		const { SourceFolderIdMissingError, fetchAdminSourceWeekMedia } =
+			await import('./source-folder.server')
+		try {
+			const client = await makeClient()
+			const week = await fetchAdminSourceWeekMedia(client)
+			return { status: 'ok', week }
+		} catch (e) {
+			if (e instanceof SourceFolderIdMissingError) return { status: 'source-folder-id-missing' }
+			throw e
+		}
+	},
+)

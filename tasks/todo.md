@@ -50,11 +50,14 @@
 
 ### Slice 5 — Server: whole-week source media fetch (admin)
 
-- [ ] `SourceWeekMedia` + `fetchAdminSourceWeekMedia(client, {now?})` in `source-folder.server.ts` (reuse `getSpainWeek`/`collectMediaRecursive`/`spainMonthDay`; bucket by day, per-day newest-first); remove `fetchAdminSourceDayMedia`/`SourceDayMedia`
-- [ ] `AdminSourceWeekResult` + input-less `getAdminSourceWeekMedia` in `source-folder.ts`; remove day fn/types/parse/re-export
-- [ ] Replace server test suite with `fetchAdminSourceWeekMedia`: bucket by Madrid day, flatten nesting, skip non-media/null, newest-first, `recursive:1`, `days` Mon→Sun, `todayIndex`
-- [ ] Verify: `pnpm test:unit`, `pnpm type-check`
-- [ ] **Checkpoint E**
+> Additive to stay green: `fetchAdminSourceDayMedia`/`getAdminSourceDayMedia` + their suite stay
+> until the Slice 6 route cutover removes them.
+
+- [x] `SourceWeekMedia` + `fetchAdminSourceWeekMedia(client, {now?})` in `source-folder.server.ts` (reuse `getSpainWeek`/`collectMediaRecursive`/`spainMonthDay`; bucket by Madrid day, per-day newest-first)
+- [x] `AdminSourceWeekResult` + input-less `getAdminSourceWeekMedia` in `source-folder.ts`; re-export `SourceWeekMedia`
+- [x] Add `fetchAdminSourceWeekMedia` suite: bucket by Madrid day, flatten nesting, skip non-media/null, newest-first, `recursive:1`, `days` Mon→Sun, `todayIndex`
+- [x] Verify: `pnpm test:unit`, `pnpm type-check`, `pnpm build`, `pnpm lint`
+- [x] **Checkpoint E**
 
 ### Slice 6 — Route: "Esta semana" tab + selector (admin)
 
