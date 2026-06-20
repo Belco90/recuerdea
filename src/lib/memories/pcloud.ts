@@ -1,8 +1,8 @@
 import { createServerFn } from '@tanstack/react-start'
 
-import type { MemoryItem } from './pcloud.server'
+import type { MemoryItem, WeekMemories } from './pcloud.server'
 
-import { getTodayInSpain } from '../utils/spain-today'
+import { getSpainWeek, getTodayInSpain } from '../utils/spain-today'
 
 type DateOverride = { month: number; day: number }
 
@@ -33,3 +33,16 @@ export const getTodayMemories = createServerFn({ method: 'GET' })
 		const { fetchTodayMemories } = await import('./pcloud.server')
 		return fetchTodayMemories(target)
 	})
+
+export const getWeekMemories = createServerFn({ method: 'GET' }).handler(
+	async (): Promise<WeekMemories> => {
+		// Hard auth gate — every API endpoint in this app requires authentication.
+		const { loadServerUser } = await import('../auth/auth.server')
+		const user = await loadServerUser()
+		if (!user) throw new Error('unauthenticated')
+
+		const week = getSpainWeek()
+		const { fetchWeekMemories } = await import('./pcloud.server')
+		return fetchWeekMemories(week)
+	},
+)

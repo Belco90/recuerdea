@@ -15,11 +15,14 @@
 
 ### Slice 2 — Server: whole-week memory fetch (bucketed)
 
-- [ ] `WeekMemoriesDay`/`WeekMemories` + `fetchWeekMemories(week)` in `pcloud.server.ts` (lookup once, bucket by UTC month/day, per-day newest-first); replace `fetchTodayMemories`/`matchAndBuild`
-- [ ] Replace `getTodayMemories` with input-less `getWeekMemories` in `pcloud.ts`
-- [ ] Convert `pcloud.server.test.ts` suite: bucketing, multi-year same day, no-match dropped, missing-collection → 7 empty, `todayIndex` passthrough
-- [ ] Verify: `pnpm test:unit`, `pnpm type-check`
-- [ ] **Checkpoint B**
+> Additive to stay green: `fetchTodayMemories`/`getTodayMemories`/`matchAndBuild` + their tests
+> stay until the Slice 4 route cutover removes them.
+
+- [x] `WeekMemoriesDay`/`WeekMemories` + `fetchWeekMemories(week)` in `pcloud.server.ts` (lookup once, bucket by UTC month/day, per-day newest-first)
+- [x] Add input-less `getWeekMemories` in `pcloud.ts` (old `getTodayMemories` removed in Slice 4)
+- [x] Add `fetchWeekMemories` suite to `pcloud.server.test.ts`: bucketing, multi-year same day, no-match dropped, missing-collection → 7 empty, `todayIndex` passthrough
+- [x] Verify: `pnpm test:unit`, `pnpm type-check`, `pnpm build`
+- [x] **Checkpoint B**
 
 ### Slice 3 — `<WeekSelector/>` (presentational, shared)
 
