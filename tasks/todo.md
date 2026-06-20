@@ -26,11 +26,11 @@
 
 ### Slice 3 — `<WeekSelector/>` (presentational, shared)
 
-- [ ] Add `src/lib/utils/spanish-weekdays.ts` (initials + full names)
-- [ ] Create `WeekSelector.tsx`: 7 circle buttons, selected `aria-pressed`, today marker + `aria-current`, Spanish `aria-label`, visible focus
-- [ ] Create `WeekSelector.browser.test.tsx`: letters/order, selected state, click→onSelect, accessible names, today marker
-- [ ] Verify: `pnpm test:browser`, `pnpm type-check`; review screenshot
-- [ ] **Checkpoint C**
+- [x] Add `src/lib/utils/spanish-weekdays.ts` (initials + full names)
+- [x] Create `WeekSelector.tsx`: 7 circle buttons, selected `aria-pressed`, today marker + `aria-current`, Spanish `aria-label`, visible focus
+- [x] Create `WeekSelector.browser.test.tsx`: letters/order, selected state, click→onSelect, accessible names, today marker
+- [x] Verify: `pnpm test:browser`, `pnpm type-check` (repo browser tests use no screenshot baselines)
+- [x] **Checkpoint C**
 
 ### Slice 4 — Wire home route
 
