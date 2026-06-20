@@ -1,46 +1,67 @@
-# Admin "Añadir más": three tabs (Hoy / Mañana / Navegar)
+# Week view across the app: home page + admin add-memories
 
-> Flatten the admin add-content page: today/tomorrow tabs surface every matching
-> item across the whole pCloud source tree (Spain TZ), no folder drilling.
-> See `tasks/plan.md` for rationale, decisions, and risks.
+> Whole-current-week (Mon–Sun, Spain) model with a shared L M X J V S D day selector (today
+> default). Phase 1 = home feed; Phase 2 = admin "Esta semana" tab (replaces Hoy/Mañana), reusing
+> Phase 1's `getSpainWeek` + `<WeekSelector/>`. See `tasks/plan.md` for rationale and decisions.
 
-## Slice 1 — Spain date helpers (pure, unit-tested first)
+## PHASE 1 — Home page
 
-- [x] `getTomorrowInSpain(now?)` in `src/lib/utils/spain-today.ts` (calendar arithmetic)
-- [x] `spainMonthDay(iso)` in `src/lib/utils/spain-today.ts`
-- [x] Unit tests: rollover (month/year), UTC↔Madrid boundary, null/invalid
-- [x] Verify: `npm run test:unit`, `npm run type-check`
+### Slice 1 — `getSpainWeek()` date helper (pure)
 
-## Slice 2 — Server: recursive day-media fetch
+- [ ] Add `SpainWeekDay`, `SpainWeek`, `getSpainWeek(now?)` to `spain-today.ts` (Mon→Sun + `todayIndex`, UTC-noon arithmetic)
+- [ ] Unit tests: mid-week, Sunday, Monday, month boundary, year boundary, late-UTC→Madrid
+- [ ] Verify: `pnpm test:unit`, `pnpm type-check`
+- [ ] **Checkpoint A**
 
-- [x] `collectMediaRecursive` + `fetchAdminSourceDayMedia` + `SourceDayMedia` in `source-folder.server.ts`
-- [x] `getAdminSourceDayMedia` server fn + `AdminSourceDayResult` in `source-folder.ts`
-- [x] Server tests: flatten across nesting, day-match, skip non-media/null, newest-first, `recursive:1`
-- [x] Verify: `npm run test:unit`, `npm run type-check`
+### Slice 2 — Server: whole-week memory fetch (bucketed)
 
-## Slice 3 — Extract shared grid components
+- [ ] `WeekMemoriesDay`/`WeekMemories` + `fetchWeekMemories(week)` in `pcloud.server.ts` (lookup once, bucket by UTC month/day, per-day newest-first); replace `fetchTodayMemories`/`matchAndBuild`
+- [ ] Replace `getTodayMemories` with input-less `getWeekMemories` in `pcloud.ts`
+- [ ] Convert `pcloud.server.test.ts` suite: bucketing, multi-year same day, no-match dropped, missing-collection → 7 empty, `todayIndex` passthrough
+- [ ] Verify: `pnpm test:unit`, `pnpm type-check`
+- [ ] **Checkpoint B**
 
-- [x] Create `src/components/AdminMediaGrid.tsx` (FileGrid/EmptyMedia/StickyFooter, item-based onToggle, `emptyMessage`)
-- [x] Update `AdminFolderNavigator.tsx` to consume it; drop footer + save/cancel/saving props
-- [x] New `AdminMediaGrid.browser.test.tsx`; update navigator test (toggle → item)
-- [x] Verify: `npm run test:browser`, `npm run type-check`; regenerate screenshots
+### Slice 3 — `<WeekSelector/>` (presentational, shared)
 
-## Slice 4 — Date filter: drop preset buttons
+- [ ] Add `src/lib/utils/spanish-weekdays.ts` (initials + full names)
+- [ ] Create `WeekSelector.tsx`: 7 circle buttons, selected `aria-pressed`, today marker + `aria-current`, Spanish `aria-label`, visible focus
+- [ ] Create `WeekSelector.browser.test.tsx`: letters/order, selected state, click→onSelect, accessible names, today marker
+- [ ] Verify: `pnpm test:browser`, `pnpm type-check`; review screenshot
+- [ ] **Checkpoint C**
 
-- [x] Remove Hoy/Mañana buttons from `AdminMediaDateFilter.tsx`; keep calendar
-- [x] Update `AdminMediaDateFilter.browser.test.tsx`
-- [x] Verify: `npm run test:browser`
+### Slice 4 — Wire home route
 
-## Slice 5 — Route: tabs, branched loader, shared footer
+- [ ] `index.tsx`: loader → `getWeekMemories()`; `Home` holds `selectedIndex` (init `todayIndex`); `WeekSelector` above `Hero`; feed Hero/EmptyState/Timeline from selected day; close lightbox on day change
+- [ ] Remove override machinery (`?date=`, `validateSearch` date, `loaderDeps`, `isoToOverride`, `parseSearchDate`, `todayParts`, `isAdmin`)
+- [ ] Delete `AdminDateOverride.tsx` + `.browser.test.tsx` (+ orphan screenshots)
+- [ ] Update `SPEC.md` (home week section)
+- [ ] (if harness allows) Home browser test: today selected; switching swaps memories + Hero
+- [ ] Verify: `pnpm type-check`, `pnpm test`, `pnpm build`
+- [ ] **Checkpoint D**
 
-- [x] `tab` search param + validation; `loaderDeps` default `hoy`; branched loader (day vs navigate)
-- [x] Controlled `Tabs.Root` (Hoy/Mañana/Navegar); active-tab body keyed off `mode`
-- [x] Page-level shared `StickyFooter` + item-based `handleToggle`
-- [x] (optional) tab strip in `AddSkeleton`
-- [x] Verify: `npm run type-check`, `npm run test`, `npm run build`
+## PHASE 2 — Admin add-memories ("Esta semana") · reuses Slices 1 & 3
+
+### Slice 5 — Server: whole-week source media fetch (admin)
+
+- [ ] `SourceWeekMedia` + `fetchAdminSourceWeekMedia(client, {now?})` in `source-folder.server.ts` (reuse `getSpainWeek`/`collectMediaRecursive`/`spainMonthDay`; bucket by day, per-day newest-first); remove `fetchAdminSourceDayMedia`/`SourceDayMedia`
+- [ ] `AdminSourceWeekResult` + input-less `getAdminSourceWeekMedia` in `source-folder.ts`; remove day fn/types/parse/re-export
+- [ ] Replace server test suite with `fetchAdminSourceWeekMedia`: bucket by Madrid day, flatten nesting, skip non-media/null, newest-first, `recursive:1`, `days` Mon→Sun, `todayIndex`
+- [ ] Verify: `pnpm test:unit`, `pnpm type-check`
+- [ ] **Checkpoint E**
+
+### Slice 6 — Route: "Esta semana" tab + selector (admin)
+
+- [ ] `add.tsx`: `TabKey = 'semana'|'navegar'`, default `semana`, `validateSearch` updated; loader week branch; `WeekTab` child holds `selectedIndex` (init `todayIndex`) → `WeekSelector` + selected-day `FileGrid`/`EmptyMedia`; remove `DayTab`/Hoy/Mañana
+- [ ] Keep page-level picks + single `StickyFooter` (accumulate across days + Navegar); Navegar unchanged
+- [ ] `AddSkeleton`: three-tab strip → two
+- [ ] Grep + update tests referencing `hoy`/`manana`/`Mañana`; add `WeekTab` coverage if feasible; regenerate screenshots
+- [ ] Update `SPEC.md` (admin add section)
+- [ ] Verify: `pnpm type-check`, `pnpm test`, `pnpm build`
+- [ ] **Checkpoint F**
 
 ## Final gate
 
-- [x] `npm run lint`, `npm run format:check`
-- [ ] Manual walkthrough (admin login, PCLOUD_SOURCE_FOLDER_ID set): default Hoy, Mañana, Navegar,
-      cross-tab selection + Guardar, missing-config banner — **pending: needs running dev server**
+- [ ] `pnpm lint`, `pnpm format:check`
+- [ ] Manual (`pnpm dev`, logged in):
+      - Home: today highlighted; tap each weekday → instant update, no spinner/network; real Mon–Sun; refresh resets; no admin picker
+      - Admin add: opens on Esta semana (today default); switch days; pick across days + Navegar → footer accumulates → Guardar commits; missing-config banner

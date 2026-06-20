@@ -1,216 +1,290 @@
-# Admin "Añadir más": three tabs (Hoy / Mañana / Navegar)
+# Week view across the app: home page + admin add-memories
 
-## Context
+> Replaces the previous (merged) add-tabs plan. Old content lives in git history
+> (commits `81caa73`, `73b2d98`).
 
-The admin add-content page (`/admin/collection/add`) recently gained a date filter — a
-calendar `DatePicker` plus "Hoy"/"Mañana" preset buttons — but the admin still has to click
-through nested pCloud folders one level at a time to find items. The goal is to flatten that:
-the admin should see **every** matching item across the whole source tree at once.
+Two related changes that roll out a **whole-current-week (Mon–Sun, Spain)** model with a shared
+day selector:
 
-Restructure the page into three Chakra v3 tabs:
+- **Phase 1 — Home page.** Replace the single "today" feed with a week view: a day selector
+  (**L M X J V S D**, today selected by default) at the top; tapping a day swaps the timeline to
+  that day's "on this day" memories.
+- **Phase 2 — Admin add-memories.** Replace the **Hoy** and **Mañana** tabs on
+  `/admin/collection/add` with a single **Esta semana** tab that mirrors the home selector:
+  the same L M X J V S D control (today default) switches which day's *source-tree* media is shown
+  for picking. **Navegar** is untouched.
 
-- **Hoy** — all source media (recursively across nested folders) whose capture month+day match
-  **today in Spain (Europe/Madrid)**, flattened into one grid. No folder navigation.
-- **Mañana** — same, for tomorrow's month+day in Spain.
-- **Navegar** — the existing folder navigator moved here as-is, keeping the calendar
-  `DatePicker`. The "Hoy"/"Mañana" **preset buttons are removed** (they're now tabs).
+Phase 2 **reuses** Phase 1's `getSpainWeek()` (Slice 1) and `<WeekSelector/>` (Slice 3), so Phase 1
+lands first.
 
-Confirmed product decisions:
+## Confirmed product decisions
 
-- **Timezone:** Hoy/Mañana resolve to Spain (Europe/Madrid), server-side — consistent with the
-  home page memory matcher and the refresh cron. (The Navegar calendar stays browser-local; this
-  divergence is intentional and documented in code.)
-- **Default tab:** `Hoy` (the primary new use case).
-- **Selection:** shared across all tabs — one running `picked` set and one sticky footer;
-  `Guardar (N)` commits picks made across Hoy, Mañana and Navegar together.
+**Phase 1 (home):**
+1. **Switching = instant (load the whole week up front).** One server pass fetches all seven days'
+   memories; selection is client state → no spinner, no re-fetch. Server cost stays ~one collection
+   scan (each curated item looked up once, bucketed into its day).
+2. **No URL state for the selected day.** Local React state, initialised to today; refresh resets
+   to today.
+3. **Remove the admin date picker.** `?date=` override and `AdminDateOverride` are removed; home
+   always shows the real current week. `AdminDateOverride.tsx` + its test are deleted.
 
-## Approach
+**Phase 2 (admin):**
+4. **"Esta semana" mirrors the home selector.** The tab contains the L M X J V S D control
+   (today default); picking a day shows that day's recursive source media. Picks accumulate across
+   days **and** the Navegar tab (the existing item-based `handleToggle`), committed by the one
+   sticky footer. No URL state for the selected day (resets to today, like home).
 
-Per-tab data loads via a new `tab` URL search param that is a `loaderDep`; the route loader
-**branches** so the slow recursive listing only runs for Hoy/Mañana and the existing folder fetch
-only runs for Navegar. This reuses the route's existing `pendingComponent: AddSkeleton` for free
-tab-switch loading and matches the established `folderid`/`date` URL-state pattern. Picking state
-(`picked`/`saving`/`blocked`) and a single `StickyFooter` live at the page level, outside the tabs.
+## Key facts that constrain the design
 
-The recursive listing is one pCloud call: `listfolder` supports `recursive: 1`
-(`ListFolderOptions.recursive`), returning nested `FolderMetadata.contents`; we walk it to collect
-all media files. Day-matching derives each file's month+day from `created` in Europe/Madrid and
-compares (year-agnostic) to the Spain target — the same "on this day" rule the home loader uses.
+- **Home bucketing is server-side & UTC-matched.** `matchAndBuild` matches capture dates with
+  **UTC** components (`pcloud.server.ts:112`). The browser's timezone would bucket differently, so
+  per-day assignment runs on the server, preserving the exact UTC rule (not "fixed" here — out of
+  scope).
+- **Admin matches in Madrid (`spainMonthDay`).** The existing admin Hoy/Mañana matcher uses
+  `spainMonthDay(created)` (Europe/Madrid) — a documented, intentional divergence from the home
+  UTC matcher. Phase 2 keeps admin on `spainMonthDay`, unchanged in spirit.
+- **Each week day carries its own `{year, month, day}`** so a week straddling a month or year
+  boundary (e.g. 29 Dec→4 Jan) keeps each day's correct year for the Hero / `yearsAgo` / selector
+  labels.
+- **Monday-first is the app convention** (`startOfWeek={1}`). Letters `L M X J V S D` → indices 0–6.
+- **Test harnesses already fit.** `pcloud.server.test.ts` mocks cache stores and calls
+  `fetchTodayMemories({month,day})`; `source-folder.server.test.ts` mocks a pCloud client for
+  `fetchAdminSourceDayMedia`. Both convert directly to week versions. `spain-today.test.ts` exists.
+- **Sole callers confirmed.** `getTodayMemories` → only `routes/index.tsx`;
+  `getAdminSourceDayMedia`/`fetchAdminSourceDayMedia` → only `routes/admin/collection/add.tsx`. All
+  replaceable.
 
-## Slices
+## Dependency graph
 
-Each slice is an independently verifiable path. Build in order.
+```
+PHASE 1 — Home
+  Slice 1: getSpainWeek()                       [spain-today.ts]      ← foundation
+     ├──► Slice 2: getWeekMemories() server      [pcloud.ts / .server.ts]
+     │
+  Slice 3: <WeekSelector/> + spanish-weekdays    [components / utils]  ← parallel w/ Slice 2
+     │
+     └──► Slice 4: wire home route               [routes/index.tsx]    ← needs 1,2,3
 
-### Slice 1 — Spain date helpers (pure, unit-tested first)
+PHASE 2 — Admin add (reuses Slice 1 + Slice 3)
+  Slice 5: getAdminSourceWeekMedia() server      [source-folder.ts / .server.ts] ← needs 1
+     └──► Slice 6: "Esta semana" tab + selector   [admin/collection/add.tsx]      ← needs 1,3,5
+```
 
-**Modify `src/lib/utils/spain-today.ts`** — add, reusing the existing `Europe/Madrid` formatter:
+Build order: 1 → (2 ∥ 3) → 4, then 5 → 6. Phase 2 may begin once Slices 1 and 3 are green (it does
+**not** depend on the home server fn or the home route wiring).
 
-- `getTomorrowInSpain(now = new Date()): MonthDay` — resolve **tomorrow's** Madrid month+day.
-  Use calendar (date-component) arithmetic, NOT `+24h` wall-clock: read Madrid's full Y-M-D for
-  `now`, construct a UTC date from those parts, add one day, re-read month/day. Handles
-  month/year rollover and DST correctly.
-- `spainMonthDay(iso: string | null): MonthDay | null` — ISO instant → `{month, day}` in Madrid,
-  or null for null/unparseable input. Used to match a file's `created` against the target.
+## PHASE 1 — Home page
 
-**Modify `src/lib/utils/spain-today.test.ts`** — cases for `getTomorrowInSpain` (normal,
-end-of-month rollover, year rollover, UTC-vs-Madrid late-evening boundary) and `spainMonthDay`
-(valid, null/invalid, UTC-late instant landing on next Madrid day).
+### Slice 1 — `getSpainWeek()` date helper (pure, unit-tested first)
 
-Verify: `npm run test:unit`, `npm run type-check`.
+**Modify `src/lib/utils/spain-today.ts`** — reuse the existing `Europe/Madrid` `spainFullDateFormatter`:
 
-### Slice 2 — Server: recursive day-media fetch
+- `export type SpainWeekDay = { year: number; month: number; day: number }`
+- `export type SpainWeek = { days: readonly SpainWeekDay[]; todayIndex: number }` — `days` length 7,
+  **Monday→Sunday**; `todayIndex` is today's 0–6 position (the default selection).
+- `export function getSpainWeek(now: Date = new Date()): SpainWeek`:
+  - Read Madrid's full Y-M-D for `now` (same pattern as `getTomorrowInSpain`).
+  - `dow = new Date(Date.UTC(year, month-1, day, 12)).getUTCDay()` (0=Sun…6=Sat);
+    `mondayIdx = (dow + 6) % 7`.
+  - For `i` in 0…6: `d = new Date(Date.UTC(year, month-1, day + (i - mondayIdx), 12))`; push
+    `{ year: d.getUTCFullYear(), month: d.getUTCMonth()+1, day: d.getUTCDate() }`.
+  - `todayIndex = mondayIdx`.
 
-**Modify `src/lib/admin/source-folder.server.ts`** — add, reusing existing `isMediaFile`,
-`buildFiles`, `assertSourceFolderId`, `toIso`, `ListfolderResponse`:
+**Modify `src/lib/utils/spain-today.test.ts`** — `describe('getSpainWeek')` with fixed `now`:
+mid-week (`todayIndex===2`, 7 consecutive Mon→Sun, `days[todayIndex]`=today), Sunday
+(`todayIndex===6`), Monday (`todayIndex===0`), month-boundary rollover, year-boundary (differing
+`year` per day), late-evening UTC instant that is next day in Madrid (anchor reflects Madrid).
 
-- `collectMediaRecursive(node: FolderMetadata, out: FileMetadata[]): void` — walk `node.contents`;
-  recurse into `item.isfolder`, push media files.
-- `type SourceDayMedia = { which: 'today' | 'tomorrow'; target: MonthDay; files: readonly SourceFileItem[] }`
-- `fetchAdminSourceDayMedia(client, { which, now? }): Promise<SourceDayMedia>`:
-  - `const sourceRoot = assertSourceFolderId()`
-  - `target = which === 'today' ? getTodayInSpain(now) : getTomorrowInSpain(now)`
-  - `client.call<ListfolderResponse>('listfolder', { folderid: sourceRoot, recursive: 1, noshares: 1 })`
-  - collect media recursively, filter by `spainMonthDay(toIso(f.created))` matching `target` month+day,
-    sort newest-first (`Date.parse(b.created) - Date.parse(a.created)`), map via `buildFiles`.
-  - Comment: day-match is in Europe/Madrid (Spain's today/tomorrow), unlike the browser-local
-    Navegar calendar filter. No breadcrumbs / no `FolderNotPermittedError` (always starts at root).
+**Acceptance:** all cases green; `days.length===7`; `0≤todayIndex≤6`; existing tests still pass.
+**Verify:** `pnpm test:unit`, `pnpm type-check`.
 
-**Modify `src/lib/admin/source-folder.ts`** — add a server fn mirroring `getAdminSourceFolder`'s
-admin-gate + `makeClient` + dynamic `await import('./source-folder.server')` convention:
+**Checkpoint A** — foundation helper proven.
 
-- `type AdminSourceDayResult = { status: 'ok'; day: SourceDayMedia } | { status: 'source-folder-id-missing' }`
-- `parseDayInput(input): { which: 'today' | 'tomorrow' }`
-- `getAdminSourceDayMedia = createServerFn({ method: 'GET' })` → gate, fetch, map
-  `SourceFolderIdMissingError` to the missing-config status.
-- Re-export the `SourceDayMedia` type alongside the existing re-exports.
+### Slice 2 — Server: whole-week memory fetch (one pass, bucketed)
 
-**Modify `src/lib/admin/source-folder.server.test.ts`** — add `describe('fetchAdminSourceDayMedia')`
-reusing the existing `makeClient`/`makeFolder`/`makeFile` test helpers: nested tree with files at
-various `created` dates and mixed media/non-media; pass a fixed `now`; assert only matching
-month-day files returned, flattened across nesting, non-media skipped, null/unparseable `created`
-dropped, newest-first order, and that `listfolder` was called with `recursive: 1`.
+**Modify `src/lib/memories/pcloud.server.ts`:**
+- `export type WeekMemoriesDay = { year: number; month: number; day: number; memories: MemoryItem[] }`
+- `export type WeekMemories = { days: WeekMemoriesDay[]; todayIndex: number }`
+- `export async function fetchWeekMemories(week: SpainWeek): Promise<WeekMemories>`: look up the
+  collection once (same boot-state warn / empty handling; missing → 7 empty days, `todayIndex`
+  preserved); look up each uuid's media **once**; bucket each match into the day whose `{month,day}`
+  equals the capture's **UTC** month/day (identical rule to `matchAndBuild`); per-day sort
+  newest-year-first, `fileid` tiebreak; map via `buildMemoryItem`. Replace
+  `fetchTodayMemories`/`matchAndBuild`; keep `buildMemoryItem`/`tryParseDate`/`Match`.
 
-Verify: `npm run test:unit`, `npm run type-check`.
+**Modify `src/lib/memories/pcloud.ts`:** replace `getTodayMemories` with input-less
+`getWeekMemories = createServerFn({ method: 'GET' })` — drop `inputValidator`/`DateOverride`/
+`parseOverrideInput`/`realToday`; keep the auth gate; `const week = getSpainWeek()`; dynamic-import
+`fetchWeekMemories(week)`.
 
-### Slice 3 — Extract shared grid components
+**Modify `src/lib/memories/pcloud.server.test.ts`:** convert the `fetchTodayMemories` suite to
+`fetchWeekMemories` (reuse `makeCollectionStore`/`makeMediaStore`/fixtures, fixed `SpainWeek`):
+correct day bucketing, no-match dropped, same-day multi-year ordering, missing-collection → 7 empty
+days, `todayIndex` passthrough; a curated set equal to a current "today" run yields the **same
+items** in `days[todayIndex]`.
 
-**Create `src/components/AdminMediaGrid.tsx`** — move `FileGrid`, `EmptyMedia`, `StickyFooter`
-out of `AdminFolderNavigator.tsx` verbatim (plus `TileButton = chakra('button')` and the lucide
-`Check`/`Play` imports they need); export all three.
+**Verify:** `pnpm test:unit`, `pnpm type-check`.
 
-- Change `FileGrid`'s `onToggle` to `(item: SourceFileItem) => void` and call `onToggle(file)`
-  (was `onToggle(file.fileid)`) — needed so picks work across multiple datasets without per-dataset
-  lookups (shared-selection decision).
-- Add optional `emptyMessage?: string` to `EmptyMedia` (defaults to the current dateFilter logic)
-  so Hoy/Mañana can show e.g. "No hay fotos ni vídeos de hoy en todo el archivo."
+**Checkpoint B** — home data contract frozen.
 
-**Modify `src/components/AdminFolderNavigator.tsx`** — import `FileGrid`/`EmptyMedia` from
-`./AdminMediaGrid`; remove their local defs and the now-unused `StickyFooter` (footer moves to page
-level). Drop `onSave`/`onCancel`/`saving` from `AdminFolderNavigatorProps`; change `onToggle` prop
-type to `(item: SourceFileItem) => void`. Keep `Breadcrumbs`/`SubfolderGrid` here (Navegar-only).
+### Slice 3 — `<WeekSelector/>` (presentational, browser-tested) — shared by both phases
 
-**Tests** — move Save/Cancel/footer assertions out of
-`AdminFolderNavigator.browser.test.tsx` into a new `AdminMediaGrid.browser.test.tsx` (covers
-`FileGrid` picked-border / blocked-aria / video-badge / toggle-passes-item, `StickyFooter`
-count+disabled-while-saving+cancel, `EmptyMedia` default/date-filter/custom-message). Update the
-navigator's toggle test to assert it fires with the **item**, not the fileid.
+**Create `src/lib/utils/spanish-weekdays.ts`** (mirrors `spanish-months.ts`):
+`SPANISH_WEEKDAY_INITIALS = ['L','M','X','J','V','S','D']` (Mon→Sun);
+`SPANISH_WEEKDAYS = ['lunes','martes','miércoles','jueves','viernes','sábado','domingo']`.
 
-Verify: `npm run test:browser`, `npm run type-check`. Regenerate `__screenshots__` baselines for
-moved/renamed tests and review diffs.
+**Create `src/components/WeekSelector.tsx`:** props
+`{ days: readonly SpainWeekDay[]; selectedIndex: number; todayIndex: number; onSelect: (i: number) => void }`.
+Seven circular `<button>`s showing the initials; selected → filled + `aria-pressed={true}` (others
+`false`); today (when not selected) → subtle marker + `aria-current="date"`; per-button `aria-label`
+= `` `${SPANISH_WEEKDAYS[i]} ${days[i].day} de ${spanishMonth(days[i].month-1)}` `` (+ `" (hoy)"`
+for `todayIndex`); visible focus ring. Presentational only — no internal state, no fetching. Built
+generic so both the home feed and the admin tab reuse it.
 
-### Slice 4 — Date filter: drop preset buttons
+**Create `src/components/WeekSelector.browser.test.tsx`:** 7 letters in order; selected
+`aria-pressed`; click → `onSelect(i)`; Spanish accessible names; today marker / `aria-current`.
 
-**Modify `src/components/AdminMediaDateFilter.tsx`** — remove the two preset `Button`s and the
-unused `todayLocal`/`tomorrowLocal` import + locals. Keep the `Text` label + `DatePicker.Root`
-block intact. (`todayLocal`/`tomorrowLocal` remain exported in `date-filter.ts`, still unit-tested,
-just no longer used here.)
+**Verify:** `pnpm test:browser`, `pnpm type-check`; review the new screenshot baseline.
 
-**Modify `src/components/AdminMediaDateFilter.browser.test.tsx`** — remove the Hoy/Mañana
-preset-toggle tests; keep/ensure a `DatePicker` onChange test.
+**Checkpoint C** — selector works in isolation; ready for both consumers.
 
-Verify: `npm run test:browser`.
+### Slice 4 — Wire the home route (integrating slice)
 
-### Slice 5 — Route: tabs, branched loader, shared footer
+**Modify `src/routes/index.tsx`:** remove override machinery (`ISO_DATE`, `HomeSearch`,
+`parseSearchDate`, `isoToOverride`, `todayParts`, `validateSearch` date, `loaderDeps`,
+`AdminDateOverride` usage, `isAdmin`); keep `beforeLoad` auth. Loader →
+`async () => ({ week: await getWeekMemories() })`. `Home`: `const { week } = Route.useLoaderData()`;
+`const [selectedIndex, setSelectedIndex] = useState(week.todayIndex)`; `const day =
+week.days[selectedIndex]`; feed `Hero`/`EmptyState`/`Timeline` from `day` (Hero
+`totalItems={day.memories.length}`, `groupMemoriesByYear(day.memories, day)`); render
+`<WeekSelector .../>` at the top of the `Container`. **Close the lightbox on day change** (its
+`yearIndex` indexes the selected day's groups).
 
-**Modify `src/routes/admin/collection/add.tsx`**:
+**Delete** `src/components/AdminDateOverride.tsx` + `AdminDateOverride.browser.test.tsx` (+ any
+orphan screenshot baseline).
 
-Search + loader:
+**Update `SPEC.md`** — new versioned section (head is v16): home serves the whole current week
+(Mon–Sun, Spain), client-side day selector with today default, instant switch from one up-front
+fetch, admin override removed; note the preserved UTC match quirk.
 
-- `type TabKey = 'hoy' | 'mañana' | 'navegar'`; add `tab?: TabKey` to `AddSearch`; validate in
-  `validateSearch` (only accept the three literals).
-- `loaderDeps: ({ search }) => ({ folderid: search.folderid, tab: search.tab ?? 'hoy' })`
-  (default **Hoy**). Keep `date` out of `loaderDeps`.
-- Loader returns a discriminated union on `mode`:
-  - `tab` is `hoy`/`mañana` → `{ mode: 'day', day: await getAdminSourceDayMedia({ data: { which } }) }`
-    (`which = tab === 'hoy' ? 'today' : 'tomorrow'`).
-  - else → `{ mode: 'navigate', source: await getAdminSourceFolder({ data: { folderid } }) }`.
+**Home coverage:** add a browser test if the harness allows mounting `Home` with mocked loader data
+(today selected on load; switching day swaps memories + Hero); else rely on Slice 3 coverage +
+manual, and say so.
 
-Component:
+**Verify:** `pnpm type-check`, `pnpm test`, `pnpm build`.
 
-- Read `tab` (default `'hoy'`) and `date` from `Route.useSearch()`. Keep `picked`/`saving`/`blocked`
-  at page level; use item-based `handleToggle(item: SourceFileItem)`.
-- `handleTabChange(next)` → `router.navigate({ search: (prev) => ({ ...prev, tab: next }) })`.
-- Controlled `Tabs.Root value={tab} onValueChange={(e) => handleTabChange(e.value as TabKey)}` with
-  `Tabs.List` of three `Tabs.Trigger` (Hoy/Mañana/Navegar) and three `Tabs.Content`. Render the
-  data-bearing body only in the active tab's `Tabs.Content`, keyed off `loaderData.mode`; inactive
-  panels render nothing (clicking a trigger re-navigates → loader runs → `AddSkeleton`).
-  - **Day body** (`mode === 'day'`): if `day.status === 'source-folder-id-missing'` →
-    `SourceFolderMissingBanner`; else `FileGrid` with `files={day.day.files}`,
-    `picked={new Set(picked.keys())}`, `blocked`, `onToggle={handleToggle}`; empty → `EmptyMedia`
-    with the "todo el archivo" message.
-  - **Navigate body** (`mode === 'navigate'`): existing `source.status` banners, then
-    `<AdminMediaDateFilter value={date} onChange={handleDateChange} />` +
-    `<AdminFolderNavigator listing={{...source.listing, files: filterFilesByDay(source.listing.files, date)}} ... dateFilterActive={date !== undefined} />`
-    (now without `onSave`/`onCancel`/`saving`).
-- **Shared footer:** one `StickyFooter` (from `AdminMediaGrid`) below the Tabs, gated on
-  `picked.size > 0`, wired to `handleSave([...picked.keys()])` and `handleCancel`.
-- Optional polish: add a three-tab strip to `AddSkeleton` in `RouteSkeletons.tsx`.
+**Checkpoint D** — home feature integrated; run the home portion of end-to-end verification.
 
-Optional route-level browser test if the harness supports mounting with mocked loader data;
-otherwise rely on component-level coverage + manual verification.
+## PHASE 2 — Admin add-memories ("Esta semana" tab)
 
-Verify: `npm run type-check`, `npm run test`, `npm run build`.
+### Slice 5 — Server: whole-week source media fetch (admin)
+
+**Modify `src/lib/admin/source-folder.server.ts`** — reuse `getSpainWeek`, `collectMediaRecursive`,
+`spainMonthDay`, `toIso`, `buildFiles`, `assertSourceFolderId`, `ListfolderResponse`:
+- `export type SourceWeekMedia = { days: ReadonlyArray<{ year: number; month: number; day: number; files: ReadonlyArray<SourceFileItem> }>; todayIndex: number }`
+- `export async function fetchAdminSourceWeekMedia(client, opts: { now?: Date }): Promise<SourceWeekMedia>`:
+  `sourceRoot = assertSourceFolderId()`; `week = getSpainWeek(opts.now)`; one
+  `listfolder { folderid: sourceRoot, recursive: 1, noshares: 1 }`; `collectMediaRecursive`; bucket
+  each media file by `spainMonthDay(toIso(f.created))` into the matching week day (compare
+  month+day); per-day sort newest-first (`Date.parse(b.created) - Date.parse(a.created)`); map via
+  `buildFiles`. Comment: Madrid-matched (like the old Hoy/Mañana), unlike the browser-local Navegar
+  filter; always starts at root (no breadcrumbs / no `FolderNotPermittedError`).
+- **Remove** `fetchAdminSourceDayMedia`, `SourceDayMedia`, `collectMediaRecursive` stays.
+
+**Modify `src/lib/admin/source-folder.ts`:**
+- `export type AdminSourceWeekResult = { status: 'ok'; week: SourceWeekMedia } | { status: 'source-folder-id-missing' }`
+- `getAdminSourceWeekMedia = createServerFn({ method: 'GET' })` — no input; `gateAdmin`,
+  `makeClient`, dynamic-import `fetchAdminSourceWeekMedia`, map `SourceFolderIdMissingError` →
+  missing-config status. Re-export `SourceWeekMedia`.
+- **Remove** `getAdminSourceDayMedia`, `AdminSourceDayResult`, `DayInput`, `parseDayInput`, and the
+  `SourceDayMedia` re-export.
+
+**Modify `src/lib/admin/source-folder.server.test.ts`** — replace the `fetchAdminSourceDayMedia`
+suite with `fetchAdminSourceWeekMedia` (reuse `makeClient`/`makeFolder`/`makeFile`): nested tree,
+fixed `now`; assert each file lands in the day matching its `created` (Madrid), flattened across
+nesting, non-media skipped, null/unparseable `created` dropped, per-day newest-first, `recursive:1`
+called once, `days` align Mon→Sun, `todayIndex` correct.
+
+**Verify:** `pnpm test:unit`, `pnpm type-check`.
+
+**Checkpoint E** — admin week data contract frozen.
+
+### Slice 6 — Route: "Esta semana" tab with day selector (admin)
+
+**Modify `src/routes/admin/collection/add.tsx`:**
+- `type TabKey = 'semana' | 'navegar'`; `TAB_KEYS = new Set(['semana','navegar'])`;
+  `DEFAULT_TAB = 'semana'`; update `validateSearch`.
+- `loaderDeps` unchanged shape (`folderid`, `tab ?? 'semana'`). Loader:
+  `tab === 'semana'` → `{ mode: 'week' as const, week: await getAdminSourceWeekMedia() }`; else the
+  existing navigate branch.
+- Tabs: two triggers — `Esta semana` / `Navegar`. `Tabs.Content value="semana"` renders the week
+  body only when active; `navegar` unchanged.
+- **Replace `DayTab` with `WeekTab`** — a child component so its `selectedIndex` state mounts fresh
+  (resets to today) each time the tab opens:
+  - props: `{ week: AdminSourceWeekResult; picked; blocked; onToggle }`.
+  - if `week.status === 'source-folder-id-missing'` → `SourceFolderMissingBanner`.
+  - `const [selectedIndex, setSelectedIndex] = useState(week.week.todayIndex)`;
+    `const day = week.week.days[selectedIndex]`.
+  - render `<WeekSelector days={week.week.days} selectedIndex={selectedIndex}
+    todayIndex={week.week.todayIndex} onSelect={setSelectedIndex} />` then, for `day.files`,
+    `FileGrid` (picked/blocked/onToggle) or `EmptyMedia` with
+    `` `No hay fotos ni vídeos de ${SPANISH_WEEKDAYS[selectedIndex]} en todo el archivo.` ``.
+- Keep page-level `picked`/`saving`/`blocked`, item-based `handleToggle`, and the single
+  `StickyFooter` exactly as-is (picks accumulate across the selector days and the Navegar tab).
+- **`AddSkeleton`** (`RouteSkeletons.tsx`): update the tab strip from three to two tabs; optionally
+  add a selector-row placeholder.
+
+**Update `SPEC.md`** — extend the admin add-content section: Hoy/Mañana replaced by a single
+**Esta semana** tab carrying the shared L M X J V S D selector (today default, Madrid-matched),
+Navegar unchanged.
+
+**Tests:** update/replace any add-page or skeleton tests referencing the Hoy/Mañana tabs (grep
+`hoy`/`manana`/`Mañana` under `src/routes/admin` and `src/components` first). Add a component/route
+test for `WeekTab` if the harness supports mocked loader data (today selected on load; switching day
+swaps the grid; picks persist across days); else rely on `WeekSelector` + `AdminMediaGrid` coverage
++ manual, and say so. Regenerate/review screenshot baselines for the changed tab strip.
+
+**Verify:** `pnpm type-check`, `pnpm test`, `pnpm build`.
+
+**Checkpoint F** — admin feature integrated.
 
 ## Critical files
 
-- `src/routes/admin/collection/add.tsx` — tabs, branched loader, shared footer, item-toggle
-- `src/lib/admin/source-folder.server.ts` — `collectMediaRecursive`, `fetchAdminSourceDayMedia`
-- `src/lib/admin/source-folder.ts` — `getAdminSourceDayMedia` server fn
-- `src/lib/utils/spain-today.ts` — `getTomorrowInSpain`, `spainMonthDay`
-- `src/components/AdminMediaGrid.tsx` (new) — extracted `FileGrid`/`EmptyMedia`/`StickyFooter`
-- `src/components/AdminFolderNavigator.tsx` — consume shared grid, drop footer/save props
-- `src/components/AdminMediaDateFilter.tsx` — remove preset buttons, keep calendar
+**Phase 1:** `src/lib/utils/spain-today.ts` · `src/lib/memories/pcloud.server.ts` ·
+`src/lib/memories/pcloud.ts` · `src/lib/utils/spanish-weekdays.ts` (new) ·
+`src/components/WeekSelector.tsx` (new) · `src/routes/index.tsx` ·
+`src/components/AdminDateOverride.tsx` (+ test, **deleted**) · `SPEC.md`
 
-## Verification (end-to-end)
+**Phase 2:** `src/lib/admin/source-folder.server.ts` · `src/lib/admin/source-folder.ts` ·
+`src/routes/admin/collection/add.tsx` · `src/components/RouteSkeletons.tsx` (AddSkeleton) ·
+`SPEC.md` (reuses `WeekSelector`, `getSpainWeek`, `spanish-weekdays`)
 
-1. `npm run type-check` — clean (union loader return, item-based `onToggle`, new server fn types).
-2. `npm run test:unit` — Spain helpers (Slice 1) + recursive day-media (Slice 2) green.
-3. `npm run test:browser` — AdminMediaGrid (new), AdminFolderNavigator/AdminMediaDateFilter
-   (updated); regenerate + review `__screenshots__` baselines.
-4. `npm run lint` (oxlint) and `npm run format:check` (oxfmt).
-5. `npm run build` — confirms the `.server.ts` dynamic-import convention keeps server-only code out
-   of the client bundle.
-6. Manual (`npm run dev`, admin login, `PCLOUD_SOURCE_FOLDER_ID` set):
-   - Land on `/admin/collection/add` → opens on **Hoy** with a flat grid of all subtree items for
-     today's Spain month-day (across nested folders, any year).
-   - **Mañana** → `?tab=mañana`, flat grid for tomorrow.
-   - **Navegar** → `?tab=navegar`, folder navigator + calendar; no Hoy/Mañana preset buttons.
-   - Pick in Hoy, switch to Mañana, pick more, switch to Navegar, pick more → footer count
-     accumulates across tabs; `Guardar (N)` commits all → redirect to `/admin/collection`;
-     committed items show blocked.
-   - Unset `PCLOUD_SOURCE_FOLDER_ID` → all tabs show the missing-config banner.
+## End-to-end verification
 
-## Risks
+1. `pnpm type-check` — clean across both phases.
+2. `pnpm test:unit` — `getSpainWeek`, `fetchWeekMemories`, `fetchAdminSourceWeekMedia` green.
+3. `pnpm test:browser` — `WeekSelector` (new) + updated admin tab tests; review screenshots; no
+   orphan `AdminDateOverride` baseline.
+4. `pnpm lint` (oxlint) and `pnpm format:check` (oxfmt).
+5. `pnpm build` — `.server.ts` dynamic-import boundaries keep server-only code out of the client.
+6. **Manual** (`pnpm dev`, logged in):
+   - **Home `/`:** seven buttons L M X J V S D, today highlighted, today's memories (identical to
+     before); tapping each day updates Hero + timeline/empty instantly (no spinner, no network);
+     real Mon–Sun week; refresh resets to today; no admin date picker.
+   - **Admin `/admin/collection/add`:** opens on **Esta semana** with the same selector (today
+     default), showing that day's recursive source media; switch days → grid updates; pick across
+     several days + the Navegar tab → footer count accumulates; `Guardar (N)` commits all; Navegar
+     unchanged; unset `PCLOUD_SOURCE_FOLDER_ID` → missing-config banner on Esta semana.
 
-- **Large recursive listing**: one `listfolder recursive:1` on a big archive can be slow/large.
-  Runs server-side, gated, only when Hoy/Mañana active; `pendingComponent` covers latency. Future:
-  server-side cache if needed (out of scope).
-- **Thumbnail proxy load**: a dense day-grid hits `/api/admin/thumb/:fileid` per tile; `FileGrid`'s
-  `loading="lazy"` bounds this to the viewport. Consider pagination later if days are very dense.
-- **TZ edge cases**: `getTomorrowInSpain` must use calendar arithmetic (covered by Slice 1 tests).
-- **Screenshot baselines** churn from moving `FileGrid`/`StickyFooter` and the `onToggle` signature
-  change — regenerate and review.
+## Risks & mitigations
 
-> Note: this plan lives at the plan-mode path. The `/plan` request also mentioned `tasks/plan.md`
-> and `tasks/todo.md`; those can be created at the start of implementation (plan mode only permits
-> editing this plan file).
+- **Lightbox indexes the selected day's groups (home).** Close it on day change. (Slice 4)
+- **Up-front week volume.** 7 days at once is more items than 1, but still a single scan/listing;
+  thumbnails are `loading="lazy"`. Acceptable for a single-user archive; revisit only if it bites.
+  The admin recursive `listfolder` is unchanged in cost (one `recursive:1` call, just bucketed).
+- **Year-boundary weeks.** Days carry their own `year`; `getSpainWeek` tests cover 31 Dec→1 Jan.
+- **TZ divergence is intentional.** Home matches UTC, admin matches Madrid — both preserved as-is
+  and documented; do not "unify" in this change.
+- **Screenshot churn.** New `WeekSelector` baseline, removed `AdminDateOverride` baseline, changed
+  admin tab strip — regenerate and review.
+- **SPEC drift.** Update both the home and admin sections so neither still states the old behaviour.
