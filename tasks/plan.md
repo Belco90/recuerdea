@@ -11,7 +11,7 @@ day selector:
   that day's "on this day" memories.
 - **Phase 2 — Admin add-memories.** Replace the **Hoy** and **Mañana** tabs on
   `/admin/collection/add` with a single **Esta semana** tab that mirrors the home selector:
-  the same L M X J V S D control (today default) switches which day's *source-tree* media is shown
+  the same L M X J V S D control (today default) switches which day's _source-tree_ media is shown
   for picking. **Navegar** is untouched.
 
 Phase 2 **reuses** Phase 1's `getSpainWeek()` (Slice 1) and `<WeekSelector/>` (Slice 3), so Phase 1
@@ -20,6 +20,7 @@ lands first.
 ## Confirmed product decisions
 
 **Phase 1 (home):**
+
 1. **Switching = instant (load the whole week up front).** One server pass fetches all seven days'
    memories; selection is client state → no spinner, no re-fetch. Server cost stays ~one collection
    scan (each curated item looked up once, bucketed into its day).
@@ -28,11 +29,10 @@ lands first.
 3. **Remove the admin date picker.** `?date=` override and `AdminDateOverride` are removed; home
    always shows the real current week. `AdminDateOverride.tsx` + its test are deleted.
 
-**Phase 2 (admin):**
-4. **"Esta semana" mirrors the home selector.** The tab contains the L M X J V S D control
-   (today default); picking a day shows that day's recursive source media. Picks accumulate across
-   days **and** the Navegar tab (the existing item-based `handleToggle`), committed by the one
-   sticky footer. No URL state for the selected day (resets to today, like home).
+**Phase 2 (admin):** 4. **"Esta semana" mirrors the home selector.** The tab contains the L M X J V S D control
+(today default); picking a day shows that day's recursive source media. Picks accumulate across
+days **and** the Navegar tab (the existing item-based `handleToggle`), committed by the one
+sticky footer. No URL state for the selected day (resets to today, like home).
 
 ## Key facts that constrain the design
 
@@ -103,6 +103,7 @@ mid-week (`todayIndex===2`, 7 consecutive Mon→Sun, `days[todayIndex]`=today), 
 ### Slice 2 — Server: whole-week memory fetch (one pass, bucketed)
 
 **Modify `src/lib/memories/pcloud.server.ts`:**
+
 - `export type WeekMemoriesDay = { year: number; month: number; day: number; memories: MemoryItem[] }`
 - `export type WeekMemories = { days: WeekMemoriesDay[]; todayIndex: number }`
 - `export async function fetchWeekMemories(week: SpainWeek): Promise<WeekMemories>`: look up the
@@ -181,6 +182,7 @@ manual, and say so.
 
 **Modify `src/lib/admin/source-folder.server.ts`** — reuse `getSpainWeek`, `collectMediaRecursive`,
 `spainMonthDay`, `toIso`, `buildFiles`, `assertSourceFolderId`, `ListfolderResponse`:
+
 - `export type SourceWeekMedia = { days: ReadonlyArray<{ year: number; month: number; day: number; files: ReadonlyArray<SourceFileItem> }>; todayIndex: number }`
 - `export async function fetchAdminSourceWeekMedia(client, opts: { now?: Date }): Promise<SourceWeekMedia>`:
   `sourceRoot = assertSourceFolderId()`; `week = getSpainWeek(opts.now)`; one
@@ -192,6 +194,7 @@ manual, and say so.
 - **Remove** `fetchAdminSourceDayMedia`, `SourceDayMedia`, `collectMediaRecursive` stays.
 
 **Modify `src/lib/admin/source-folder.ts`:**
+
 - `export type AdminSourceWeekResult = { status: 'ok'; week: SourceWeekMedia } | { status: 'source-folder-id-missing' }`
 - `getAdminSourceWeekMedia = createServerFn({ method: 'GET' })` — no input; `gateAdmin`,
   `makeClient`, dynamic-import `fetchAdminSourceWeekMedia`, map `SourceFolderIdMissingError` →
@@ -212,6 +215,7 @@ called once, `days` align Mon→Sun, `todayIndex` correct.
 ### Slice 6 — Route: "Esta semana" tab with day selector (admin)
 
 **Modify `src/routes/admin/collection/add.tsx`:**
+
 - `type TabKey = 'semana' | 'navegar'`; `TAB_KEYS = new Set(['semana','navegar'])`;
   `DEFAULT_TAB = 'semana'`; update `validateSearch`.
 - `loaderDeps` unchanged shape (`folderid`, `tab ?? 'semana'`). Loader:
@@ -226,7 +230,7 @@ called once, `days` align Mon→Sun, `todayIndex` correct.
   - `const [selectedIndex, setSelectedIndex] = useState(week.week.todayIndex)`;
     `const day = week.week.days[selectedIndex]`.
   - render `<WeekSelector days={week.week.days} selectedIndex={selectedIndex}
-    todayIndex={week.week.todayIndex} onSelect={setSelectedIndex} />` then, for `day.files`,
+todayIndex={week.week.todayIndex} onSelect={setSelectedIndex} />` then, for `day.files`,
     `FileGrid` (picked/blocked/onToggle) or `EmptyMedia` with
     `` `No hay fotos ni vídeos de ${SPANISH_WEEKDAYS[selectedIndex]} en todo el archivo.` ``.
 - Keep page-level `picked`/`saving`/`blocked`, item-based `handleToggle`, and the single
@@ -242,7 +246,8 @@ Navegar unchanged.
 `hoy`/`manana`/`Mañana` under `src/routes/admin` and `src/components` first). Add a component/route
 test for `WeekTab` if the harness supports mocked loader data (today selected on load; switching day
 swaps the grid; picks persist across days); else rely on `WeekSelector` + `AdminMediaGrid` coverage
-+ manual, and say so. Regenerate/review screenshot baselines for the changed tab strip.
+
+- manual, and say so. Regenerate/review screenshot baselines for the changed tab strip.
 
 **Verify:** `pnpm type-check`, `pnpm test`, `pnpm build`.
 

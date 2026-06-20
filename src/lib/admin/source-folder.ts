@@ -1,36 +1,19 @@
 import { createServerFn } from '@tanstack/react-start'
 
-import type {
-	AdminFolderListing,
-	SourceDayMedia,
-	SourceFileItem,
-	SourceWeekMedia,
-} from './source-folder.server'
+import type { AdminFolderListing, SourceFileItem, SourceWeekMedia } from './source-folder.server'
 
-export type { AdminFolderListing, SourceDayMedia, SourceFileItem, SourceWeekMedia }
+export type { AdminFolderListing, SourceFileItem, SourceWeekMedia }
 
 export type AdminSourceFolderResult =
 	| { status: 'ok'; listing: AdminFolderListing }
 	| { status: 'source-folder-id-missing' }
 	| { status: 'folder-not-permitted' }
 
-export type AdminSourceDayResult =
-	| { status: 'ok'; day: SourceDayMedia }
-	| { status: 'source-folder-id-missing' }
-
 export type AdminSourceWeekResult =
 	| { status: 'ok'; week: SourceWeekMedia }
 	| { status: 'source-folder-id-missing' }
 
 type FolderidInput = { folderid?: number }
-
-type DayInput = { which: 'today' | 'tomorrow' }
-
-function parseDayInput(input: unknown): DayInput {
-	if (!input || typeof input !== 'object') return { which: 'today' }
-	const raw = (input as Record<string, unknown>).which
-	return { which: raw === 'tomorrow' ? 'tomorrow' : 'today' }
-}
 
 function parseFolderidInput(input: unknown): FolderidInput {
 	if (!input || typeof input !== 'object') return {}
@@ -68,22 +51,6 @@ export const getAdminSourceFolder = createServerFn({ method: 'GET' })
 		} catch (e) {
 			if (e instanceof SourceFolderIdMissingError) return { status: 'source-folder-id-missing' }
 			if (e instanceof FolderNotPermittedError) return { status: 'folder-not-permitted' }
-			throw e
-		}
-	})
-
-export const getAdminSourceDayMedia = createServerFn({ method: 'GET' })
-	.inputValidator((input: unknown): DayInput => parseDayInput(input))
-	.handler(async ({ data }): Promise<AdminSourceDayResult> => {
-		await gateAdmin()
-		const { SourceFolderIdMissingError, fetchAdminSourceDayMedia } =
-			await import('./source-folder.server')
-		try {
-			const client = await makeClient()
-			const day = await fetchAdminSourceDayMedia(client, { which: data.which })
-			return { status: 'ok', day }
-		} catch (e) {
-			if (e instanceof SourceFolderIdMissingError) return { status: 'source-folder-id-missing' }
 			throw e
 		}
 	})

@@ -61,17 +61,15 @@
 
 ### Slice 6 — Route: "Esta semana" tab + selector (admin)
 
-- [ ] `add.tsx`: `TabKey = 'semana'|'navegar'`, default `semana`, `validateSearch` updated; loader week branch; `WeekTab` child holds `selectedIndex` (init `todayIndex`) → `WeekSelector` + selected-day `FileGrid`/`EmptyMedia`; remove `DayTab`/Hoy/Mañana
-- [ ] Keep page-level picks + single `StickyFooter` (accumulate across days + Navegar); Navegar unchanged
-- [ ] `AddSkeleton`: three-tab strip → two
-- [ ] Grep + update tests referencing `hoy`/`manana`/`Mañana`; add `WeekTab` coverage if feasible; regenerate screenshots
-- [ ] Update `SPEC.md` (admin add section)
-- [ ] Verify: `pnpm type-check`, `pnpm test`, `pnpm build`
-- [ ] **Checkpoint F**
+- [x] `add.tsx`: `TabKey = 'semana'|'navegar'`, default `semana`, `validateSearch` updated; loader week branch; `WeekTab` → extracted `AdminWeekPicker` (holds `selectedIndex` init `todayIndex`) → `WeekSelector` + selected-day `FileGrid`/`EmptyMedia`; removed `DayTab`/Hoy/Mañana
+- [x] Keep page-level picks + single `StickyFooter` (accumulate across days + Navegar); Navegar unchanged
+- [x] `AddSkeleton`: three-tab strip → two + seven-circle selector row
+- [x] Cutover: removed `fetchAdminSourceDayMedia`/`getAdminSourceDayMedia`/`SourceDayMedia`/`DayInput` + their suite (no other callers); new `AdminWeekPicker.browser.test.tsx` covers switching + empty message
+- [x] Update `SPEC.md` (admin add section — §27 admin subsection)
+- [x] Verify: `pnpm type-check`, `pnpm test`, `pnpm build`
+- [x] **Checkpoint F**
 
 ## Final gate
 
-- [ ] `pnpm lint`, `pnpm format:check`
-- [ ] Manual (`pnpm dev`, logged in):
-      - Home: today highlighted; tap each weekday → instant update, no spinner/network; real Mon–Sun; refresh resets; no admin picker
-      - Admin add: opens on Esta semana (today default); switch days; pick across days + Navegar → footer accumulates → Guardar commits; missing-config banner
+- [x] `pnpm lint`, `pnpm format:check`
+- [ ] Manual (`pnpm dev`, logged in) — **pending: needs running dev server**: Home: today highlighted; tap each weekday → instant update, no spinner/network; real Mon–Sun; refresh resets; no admin picker. Admin add: opens on Esta semana (today default); switch days; pick across days + Navegar → footer accumulates → Guardar commits; missing-config banner
