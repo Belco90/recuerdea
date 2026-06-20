@@ -8,10 +8,10 @@
 
 ### Slice 1 — `getSpainWeek()` date helper (pure)
 
-- [ ] Add `SpainWeekDay`, `SpainWeek`, `getSpainWeek(now?)` to `spain-today.ts` (Mon→Sun + `todayIndex`, UTC-noon arithmetic)
-- [ ] Unit tests: mid-week, Sunday, Monday, month boundary, year boundary, late-UTC→Madrid
-- [ ] Verify: `pnpm test:unit`, `pnpm type-check`
-- [ ] **Checkpoint A**
+- [x] Add `SpainWeekDay`, `SpainWeek`, `getSpainWeek(now?)` to `spain-today.ts` (Mon→Sun + `todayIndex`, UTC-noon arithmetic)
+- [x] Unit tests: mid-week, Sunday, Monday, month boundary, year boundary, late-UTC→Madrid
+- [x] Verify: `pnpm test:unit`, `pnpm type-check`
+- [x] **Checkpoint A**
 
 ### Slice 2 — Server: whole-week memory fetch (bucketed)
 
