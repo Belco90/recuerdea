@@ -34,13 +34,17 @@
 
 ### Slice 4 — Wire home route
 
-- [ ] `index.tsx`: loader → `getWeekMemories()`; `Home` holds `selectedIndex` (init `todayIndex`); `WeekSelector` above `Hero`; feed Hero/EmptyState/Timeline from selected day; close lightbox on day change
-- [ ] Remove override machinery (`?date=`, `validateSearch` date, `loaderDeps`, `isoToOverride`, `parseSearchDate`, `todayParts`, `isAdmin`)
-- [ ] Delete `AdminDateOverride.tsx` + `.browser.test.tsx` (+ orphan screenshots)
-- [ ] Update `SPEC.md` (home week section)
-- [ ] (if harness allows) Home browser test: today selected; switching swaps memories + Hero
-- [ ] Verify: `pnpm type-check`, `pnpm test`, `pnpm build`
-- [ ] **Checkpoint D**
+> `selectedIndex`/lightbox state + the feed body live in a new presentational
+> `HomeWeekView` (browser-testable without the router); `index.tsx` is a thin shell.
+> Cutover here removed `getTodayMemories`/`fetchTodayMemories`/`matchAndBuild` + their tests.
+
+- [x] `HomeWeekView.tsx` holds `selectedIndex` (init `todayIndex`); `WeekSelector` above `Hero`; feeds Hero/EmptyState/Timeline from selected day; closes lightbox on day change. `index.tsx` loader → `getWeekMemories()`
+- [x] Remove override machinery (`?date=`, `validateSearch` date, `loaderDeps`, `isoToOverride`, `parseSearchDate`, `todayParts`, `isAdmin`)
+- [x] Delete `AdminDateOverride.tsx` + `.browser.test.tsx` (no screenshot baselines exist)
+- [x] Update `SPEC.md` (home week section — §27)
+- [x] `HomeWeekView.browser.test.tsx`: today selected on mount; switching swaps memories ↔ empty state (extended test stub to chain `.inputValidator`)
+- [x] Verify: `pnpm type-check`, `pnpm test`, `pnpm build`, `pnpm lint`
+- [x] **Checkpoint D**
 
 ## PHASE 2 — Admin add-memories ("Esta semana") · reuses Slices 1 & 3
 

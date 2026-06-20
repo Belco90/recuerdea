@@ -78,27 +78,6 @@ function buildMemoryItem(match: Match): MemoryItem {
 	}
 }
 
-export async function fetchTodayMemories(today: {
-	month: number
-	day: number
-}): Promise<MemoryItem[]> {
-	const collectionCache = createCollectionCache(getCollectionCacheStore())
-	const mediaCache = createMediaCache(getMediaCacheStore())
-
-	// `collection/v1` is the single source of truth. `undefined` is a boot
-	// state (admin hasn't curated yet) — warn so it surfaces in logs.
-	// `{ uuids: [] }` is a deliberate empty curation — render empty silently.
-	const collectionSnap = await collectionCache.lookup()
-	const uuids = collectionSnap?.uuids
-	if (!uuids) {
-		// eslint-disable-next-line no-console
-		console.warn('[pcloud] collection blob missing — admin has not curated yet')
-		return []
-	}
-
-	return matchAndBuild(uuids, mediaCache, today)
-}
-
 export type WeekMemoriesDay = {
 	year: number
 	month: number
@@ -161,29 +140,4 @@ export async function fetchWeekMemories(week: SpainWeek): Promise<WeekMemories> 
 	})
 
 	return { days, todayIndex: week.todayIndex }
-}
-
-async function matchAndBuild(
-	uuids: readonly string[],
-	mediaCache: ReturnType<typeof createMediaCache>,
-	today: { month: number; day: number },
-): Promise<MemoryItem[]> {
-	const lookups = await Promise.all(
-		uuids.map(async (uuid): Promise<Match | null> => {
-			const meta = await mediaCache.lookup(uuid)
-			if (!meta) return null
-			const capture = tryParseDate(meta.captureDate)
-			if (!capture) return null
-			const matched = capture.getMonth() + 1 === today.month && capture.getDate() === today.day
-			return matched ? { uuid, meta, capture } : null
-		}),
-	)
-	const matches = lookups.filter((m): m is Match => m !== null)
-
-	// Newest year first; tiebreak by fileid asc. Deterministic per (folder, day).
-	matches.sort(
-		(a, b) => b.capture.getFullYear() - a.capture.getFullYear() || a.meta.fileid - b.meta.fileid,
-	)
-
-	return matches.map(buildMemoryItem)
 }

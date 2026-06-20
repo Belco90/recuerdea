@@ -1,7 +1,11 @@
 export function createServerFn(_opts?: unknown) {
-	return {
+	const builder = {
+		inputValidator(_validator?: unknown) {
+			return builder
+		},
 		handler<T>(fn: T): T {
 			return fn
 		},
 	}
+	return builder
 }
