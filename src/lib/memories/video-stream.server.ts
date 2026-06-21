@@ -62,14 +62,14 @@ export async function handleVideoStreamRequest(
 			? await deps.resolveDownloadUrl(meta.code)
 			: await deps.resolveStreamUrl(meta.code)
 		const upstream = await deps.fetchBytes(upstreamUrl, range)
-		return isDownload ? buildDownloadResponse(upstream, meta) : buildStreamResponse(upstream)
+		return isDownload ? buildDownloadResponse(upstream, meta) : buildStreamResponse(upstream, range)
 	} catch (err) {
 		const message = err instanceof Error ? err.message : 'unknown error'
 		return new Response(`pCloud error: ${message}`, { status: 502 })
 	}
 }
 
-function buildStreamResponse(upstream: Response): Response {
+function buildStreamResponse(upstream: Response, requestRange: string | null): Response {
 	const headers = new Headers({
 		// Stamp video/mp4 regardless of the source's contenttype. The picked
 		// `getpubvideolinks` variant is H.264 — pCloud delivers these as MP4 —
@@ -81,12 +81,107 @@ function buildStreamResponse(upstream: Response): Response {
 		// hit, so don't let intermediates serve stale bytes for long.
 		'cache-control': 'private, max-age=60',
 	})
+
+	// pCloud already honored the Range (206): pass its partial response straight
+	// through — it carries the authoritative Content-Range/Content-Length.
+	const upstreamContentRange = upstream.headers.get('content-range')
+	if (upstream.status === 206 && upstreamContentRange) {
+		headers.set('content-range', upstreamContentRange)
+		const contentLength = upstream.headers.get('content-length')
+		if (contentLength) headers.set('content-length', contentLength)
+		return new Response(upstream.body, { status: 206, headers })
+	}
+
+	// The browser asked for a byte range but pCloud answered 200 (ignored Range).
+	// Chrome on Android stalls forever — no error event, just an endless spinner —
+	// when it gets a 200 to its opening `Range: bytes=0-` probe; it requires a
+	// 206. Synthesize one, slicing the body to the requested window so seeks work
+	// too. Re-fetching from byte 0 on a seek is fine here — these are short phone
+	// clips. (Without a known total length we can't form a Content-Range, so fall
+	// through to the plain 200 below.)
+	const totalLength = parseContentLength(upstream.headers.get('content-length'))
+	const range =
+		requestRange && totalLength !== null ? parseByteRange(requestRange, totalLength) : null
+	if (range && totalLength !== null) {
+		const { start, end } = range
+		headers.set('content-range', `bytes ${start}-${end}/${totalLength}`)
+		headers.set('content-length', String(end - start + 1))
+		const isFullSpan = start === 0 && end === totalLength - 1
+		const body = isFullSpan ? upstream.body : sliceStream(upstream.body, start, end)
+		return new Response(body, { status: 206, headers })
+	}
+
+	// No Range from the client (e.g. an initial metadata/full fetch): full 200.
 	const contentLength = upstream.headers.get('content-length')
 	if (contentLength) headers.set('content-length', contentLength)
-	const contentRange = upstream.headers.get('content-range')
-	if (contentRange) headers.set('content-range', contentRange)
-
 	return new Response(upstream.body, { status: upstream.status, headers })
+}
+
+function parseContentLength(value: string | null): number | null {
+	if (!value) return null
+	const n = Number(value)
+	return Number.isInteger(n) && n >= 0 ? n : null
+}
+
+// Parses a single `bytes=start-end` range against a known total length. Returns
+// null for multi-range, non-byte units, or unsatisfiable ranges — callers then
+// fall back to a full 200 rather than a 416, which is the safer default for a
+// media element. Supports open-ended (`bytes=500-`) and suffix (`bytes=-500`).
+function parseByteRange(
+	headerValue: string,
+	totalLength: number,
+): { start: number; end: number } | null {
+	const match = /^bytes=(\d*)-(\d*)$/.exec(headerValue.trim())
+	if (!match) return null
+	const [, rawStart, rawEnd] = match
+	if (rawStart === '' && rawEnd === '') return null
+
+	let start: number
+	let end: number
+	if (rawStart === '') {
+		// Suffix range `bytes=-N`: the final N bytes.
+		const suffix = Number(rawEnd)
+		if (suffix <= 0) return null
+		start = Math.max(0, totalLength - suffix)
+		end = totalLength - 1
+	} else {
+		start = Number(rawStart)
+		end = rawEnd === '' ? totalLength - 1 : Math.min(Number(rawEnd), totalLength - 1)
+	}
+	if (start < 0 || start >= totalLength || start > end) return null
+	return { start, end }
+}
+
+// Slices a streamed body to the inclusive [start, end] byte window without
+// buffering the whole file: skip bytes before `start`, stop once `end` is
+// reached (and abort the upstream read via terminate()).
+function sliceStream(
+	body: ReadableStream<Uint8Array> | null,
+	start: number,
+	end: number,
+): ReadableStream<Uint8Array> | null {
+	if (!body) return null
+	const wantBytes = end - start + 1
+	let skipped = 0
+	let emitted = 0
+	const transform = new TransformStream<Uint8Array, Uint8Array>({
+		transform(chunk, controller) {
+			if (emitted >= wantBytes) return
+			let piece = chunk
+			if (skipped < start) {
+				const toSkip = Math.min(start - skipped, piece.length)
+				skipped += toSkip
+				piece = piece.subarray(toSkip)
+				if (piece.length === 0) return
+			}
+			const remaining = wantBytes - emitted
+			if (piece.length > remaining) piece = piece.subarray(0, remaining)
+			emitted += piece.length
+			controller.enqueue(piece)
+			if (emitted >= wantBytes) controller.terminate()
+		},
+	})
+	return body.pipeThrough(transform)
 }
 
 function buildDownloadResponse(upstream: Response, meta: CachedMedia): Response {

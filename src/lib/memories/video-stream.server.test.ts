@@ -182,6 +182,59 @@ describe('handleVideoStreamRequest', () => {
 		expect(fetchBytes).toHaveBeenCalledWith('https://cdn.test/stream?code=CODE-C', 'bytes=0-1')
 	})
 
+	// Chrome on Android requires a 206 to its opening `Range: bytes=0-` probe; a
+	// 200 leaves it spinning forever with no error. When pCloud ignores the Range
+	// and answers 200, the proxy must synthesize the 206 itself.
+	it('synthesizes 206 for an open-ended Range when upstream answers 200', async () => {
+		// Default fetchBytes returns 200 + content-length 4 + body [1,2,3,4].
+		const res = await handleVideoStreamRequest(makeRequest({ range: 'bytes=0-' }), VALID_UUID, {
+			loadServerUser: async () => adminUser,
+			mediaCache: createMediaCache(makeMediaStore({ [VALID_UUID]: videoMeta })),
+			resolveStreamUrl,
+			resolveDownloadUrl,
+			fetchBytes,
+		})
+
+		expect(res.status).toBe(206)
+		expect(res.headers.get('content-range')).toBe('bytes 0-3/4')
+		expect(res.headers.get('content-length')).toBe('4')
+		expect(res.headers.get('accept-ranges')).toBe('bytes')
+		const buffer = await res.arrayBuffer()
+		expect(new Uint8Array(buffer)).toEqual(new Uint8Array([1, 2, 3, 4]))
+	})
+
+	it('synthesizes 206 and slices the body for a mid-file Range when upstream answers 200', async () => {
+		const res = await handleVideoStreamRequest(makeRequest({ range: 'bytes=2-3' }), VALID_UUID, {
+			loadServerUser: async () => adminUser,
+			mediaCache: createMediaCache(makeMediaStore({ [VALID_UUID]: videoMeta })),
+			resolveStreamUrl,
+			resolveDownloadUrl,
+			fetchBytes,
+		})
+
+		expect(res.status).toBe(206)
+		expect(res.headers.get('content-range')).toBe('bytes 2-3/4')
+		expect(res.headers.get('content-length')).toBe('2')
+		const buffer = await res.arrayBuffer()
+		expect(new Uint8Array(buffer)).toEqual(new Uint8Array([3, 4]))
+	})
+
+	it('synthesizes 206 for a suffix Range (bytes=-N) when upstream answers 200', async () => {
+		const res = await handleVideoStreamRequest(makeRequest({ range: 'bytes=-2' }), VALID_UUID, {
+			loadServerUser: async () => adminUser,
+			mediaCache: createMediaCache(makeMediaStore({ [VALID_UUID]: videoMeta })),
+			resolveStreamUrl,
+			resolveDownloadUrl,
+			fetchBytes,
+		})
+
+		expect(res.status).toBe(206)
+		expect(res.headers.get('content-range')).toBe('bytes 2-3/4')
+		expect(res.headers.get('content-length')).toBe('2')
+		const buffer = await res.arrayBuffer()
+		expect(new Uint8Array(buffer)).toEqual(new Uint8Array([3, 4]))
+	})
+
 	it('returns 502 when the stream resolver throws', async () => {
 		resolveStreamUrl = vi.fn<ResolveStreamUrl>(async () => {
 			throw new Error('getpubvideolinks failed: 410 Gone')
